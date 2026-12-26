@@ -1,19 +1,16 @@
 $ErrorActionPreference = 'Stop'
-$fx = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8'
-$compiler = Join-Path (Split-Path (Get-Command dotnet).Source) "sdk\$(dotnet --version)\Roslyn\bincore\csc.dll"
-$references = 'mscorlib','System','System.Core','System.Web.Extensions','System.Xaml','System.Xml','System.Windows.Forms','System.Drawing','WindowsBase','PresentationCore','PresentationFramework' |
-    ForEach-Object { "/reference:$fx\$_.dll" }
 Push-Location $PSScriptRoot
 try {
-    $output = '..\CardBoardDesigner.exe'
-    $sources = 'Data.cs','Controls.cs','Dialogs.cs','CardArt.cs','CardDecoration.cs','FantasyArt.cs','CardReference.cs','DesignOptions.cs','TextFinish.cs','DesignDialog.cs','BatchDesignDialog.cs','BoardExport.cs','Webp.cs','Editor.cs'
-    $sources += 'RichCardText.cs','PieceSettings.cs','CardMotion.cs','AnimatedCard.cs','FreeText.cs','Collections.cs','Particles.cs'
-    $options = '/noconfig','/nostdlib','/nologo','/codepage:65001','/platform:x64','/deterministic','/optimize+','/win32icon:icon.ico','/resource:Theme.xml,Theme.xml','/resource:BoardPreview.html,BoardPreview.html'
-    dotnet $compiler $options /define:MURDER_BOARD /target:winexe "/out:$output" $references $sources
-    if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-    Get-Item -LiteralPath $output
-    $mcp = '..\CardBoardDesignerMcp.exe'
-    dotnet $compiler $options /define:MURDER_BOARD /target:exe /main:MurderBoard.Mcp "/out:$mcp" $references $sources Mcp.cs McpSchema.cs McpBoard.cs McpDesign.cs McpEditing.cs
-    if ($LASTEXITCODE -ne 0) { throw 'MCP build failed' }
-    Get-Item -LiteralPath $mcp
+    $stage = Join-Path $PSScriptRoot 'bin\portable'
+    foreach ($kind in 'gui','mcp') {
+        $mcp = ($kind -eq 'mcp').ToString().ToLowerInvariant()
+        $outDir = Join-Path $stage $kind
+        dotnet publish .\CardBoardDesigner.csproj -c Release "-p:DesignerMcp=$mcp" -o $outDir --nologo
+        if ($LASTEXITCODE -ne 0) { throw "$kind publish failed" }
+    }
+    foreach ($name in 'gui\CardBoardDesigner.exe','mcp\CardBoardDesignerMcp.exe') {
+        $file = Get-Item -LiteralPath (Join-Path $stage $name)
+        Copy-Item -LiteralPath $file.FullName -Destination .. -Force
+        Get-Item -LiteralPath (Join-Path .. $file.Name)
+    }
 } finally { Pop-Location }

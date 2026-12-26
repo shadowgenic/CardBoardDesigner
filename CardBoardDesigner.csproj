@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <OutputType>WinExe</OutputType>
+    <StartupObject>MurderBoard.Program</StartupObject>
+    <DefineConstants>$(DefineConstants);MURDER_BOARD</DefineConstants>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <!-- WPF's mixed-mode DirectWriteForwarder must load from disk. -->
+    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <SatelliteResourceLanguages>ja;en</SatelliteResourceLanguages>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(DesignerMcp)' == 'true'">
+    <AssemblyName>CardBoardDesignerMcp</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <DisableWinExeOutputInference>true</DisableWinExeOutputInference>
+    <StartupObject>MurderBoard.Mcp</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Mcp*.cs" Condition="'$(DesignerMcp)' != 'true'" />
+    <EmbeddedResource Include="Theme.xml;BoardPreview.html;CardCatalog.html" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

@@ -154,6 +154,21 @@ def test(server, root):
     assert call("design", "read", template="LightTest")["design"]["ramp"] == dict(kind=7, angle=175, x=50, y=23, reach=95)
     card = call("design", "create", patch=design, theme=1, pair="cover", backName="証拠品")["cards"][0]
     key = card["key"]
+    def html_data(file):
+        return json.JSONDecoder().raw_decode(Path(file).read_text(encoding="utf8").split("const data=", 1)[1])[0]
+
+    # An unplaced, one-sided card must have an entry of its own in the catalog.
+    single = call("card", "create", name="Only</script>", args=dict(frontImage=card["front"]))["card"]
+    previews = root / "catalog"
+    gallery = call("export", format="folder", scope="cards", path=str(previews), front=True)
+    data = html_data(gallery["path"])
+    assert gallery["count"] == 3 and len(data["cards"]) == 2
+    assert "layers" not in data and all((previews / f).is_file() for f in data["pictures"])
+    assert data["cards"][1]["front"]["name"] == "Only</script>" and data["cards"][1]["back"] is None
+    assert "Only</script>" not in Path(gallery["path"]).read_text(encoding="utf8")
+    call("export", format="folder", scope="board", path=str(root / "empty"), fail=True)
+    call("export", format="png", scope="cards", keys=[key], path=str(root / "bad"), fail=True)
+    call("card","delete",key=single["key"])
     def captions(k):
         args = call("card", "get", key=k)["card"]["args"]
         return args["frontCaption"], args["backCaption"]
@@ -459,6 +474,21 @@ def test(server, root):
     call("export", format="mzmurder", name="Blocked", fail=True)
     assert not list(runtime.glob("*.png"))
     unused = call("design", "create", name="未配置")["cards"][0]
+    same = call("piece", "add", fields=dict(card=mzcard["key"], x=334, y=213))["piece"]
+    placed = call("export", format="folder", scope="board", path=str(root / "placed"))
+    assert placed["count"] == 7 and len(html_data(placed["path"])["layers"]) == 5
+    assert all("Card002" not in f for f in placed["files"])
+    all_cards = call("export", format="folder", scope="cards", imageFormat="webp", path=str(root / "cardsOnly"))
+    catalog = html_data(all_cards["path"])
+    assert len(catalog["cards"]) == 2 and catalog["cards"][1]["front"]["name"] == "未配置"
+    assert all(Path(f).name.startswith("Card") and Path(f).read_bytes().startswith(b"RIFF") for f in all_cards["files"])
+    embed = call("export", format="html", scope="cards", front=False, path=str(root / "secret.html"))
+    private = html_data(embed["path"])
+    assert all(c["front"] is None for c in private["cards"]) and "改訂" not in Path(embed["path"]).read_text(encoding="utf8")
+    assert all(url.startswith("data:image/png;base64,") for url in private["pictures"])
+    assert call("export", format="png", scope="board", path=str(root / "imagesOnly"))["count"] == 7
+    assert call("export", format="png", scope="cards", side="front", path=str(root / "facesOnly"))["count"] == 2
+    call("piece", "delete", id=same["id"])
     game = call("export", format="mzmurder")
     assert game["dirty"] and Path(game["path"]) == mz / "data/CardPictures" / (Path(path).stem + ".json")
     assert len(json.loads(Path(game["path"]).read_bytes())["cards"]) == 1

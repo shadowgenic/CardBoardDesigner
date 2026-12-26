@@ -25,7 +25,7 @@ static class Program {
         using var theme=Assembly.GetExecutingAssembly().GetManifestResourceStream("Theme.xml");
         app.Resources=(ResourceDictionary)XamlReader.Load(theme);
         var editor=new Editor();
-        var path=args.FirstOrDefault()??Path.Combine(AppContext.BaseDirectory,"game.rmmzproject");
+        var path=args.FirstOrDefault()??Path.Combine(Path.GetDirectoryName(Environment.ProcessPath),"game.rmmzproject");
         if(File.Exists(path)||Directory.Exists(path)) editor.Loaded+=(_,__)=>Guard(()=>editor.Open(path));
         app.Run(editor);
     }

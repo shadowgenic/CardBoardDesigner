@@ -6,7 +6,9 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Web.Script.Serialization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Encodings.Web;
 using System.Windows.Media.Imaging;
 using Args = System.Collections.Generic.Dictionary<string, string>;
 
@@ -25,9 +27,31 @@ static class FileNames {
 }
 
 static class Json {
-    static readonly JavaScriptSerializer Codec = new() { MaxJsonLength = 128 * 1024 * 1024 };
-    public static string Write(object value) => Codec.Serialize(value);
-    public static T Parse<T>(string text) => Codec.Deserialize<T>(text);
+    // MZ event parameters and MCP requests contain heterogeneous arrays and
+    // dictionaries. Keep their CLR types for the existing import and validation code.
+    sealed class DynamicValues : JsonConverter<object> {
+        public override object Read(ref Utf8JsonReader reader,Type type,JsonSerializerOptions options) =>
+            reader.TokenType switch {
+                JsonTokenType.StartObject => JsonSerializer.Deserialize<Dictionary<string,object>>(ref reader,options),
+                JsonTokenType.StartArray => JsonSerializer.Deserialize<object[]>(ref reader,options),
+                JsonTokenType.String => reader.GetString(),
+                JsonTokenType.True or JsonTokenType.False => reader.GetBoolean(),
+                JsonTokenType.Number when reader.TryGetInt32(out int i) => i,
+                JsonTokenType.Number when reader.TryGetInt64(out long n) => n,
+                JsonTokenType.Number => reader.GetDouble(),
+                _ => throw new JsonException()
+            };
+        public override void Write(Utf8JsonWriter writer,object value,JsonSerializerOptions options) {
+            if(value.GetType()!=typeof(object))JsonSerializer.Serialize(writer,value,value.GetType(),options);
+            else {writer.WriteStartObject();writer.WriteEndObject();}
+        }
+    }
+    static readonly JsonSerializerOptions Codec = new() {
+        IncludeFields=true, NumberHandling=JsonNumberHandling.AllowReadingFromString,
+        Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping, Converters={new DynamicValues()}
+    };
+    public static string Write(object value) => JsonSerializer.Serialize(value,Codec);
+    public static T Parse<T>(string text) => JsonSerializer.Deserialize<T>(text,Codec);
     public static T Read<T>(string path) => Parse<T>(File.ReadAllText(path));
     public static T Copy<T>(T value) => Parse<T>(Write(value));
 }
@@ -178,7 +202,7 @@ sealed class Board {
         project.LoadWorkingImages(b.GeneratedImages(),working);
         return b;
     }
-    public void Check(Project project, bool saving) {
+    public void Check(Project project, bool saving,bool placedOnly=false) {
         if (version!=1 || format!="MZMurderBoard") throw new InvalidDataException("未対応の盤面データです。");
         if(pictureIdStart<1 || pictureIdEnd>project.Max || pictureIdStart>pictureIdEnd)
             throw new InvalidDataException($"ピクチャ番号の範囲を 1 ～ {project.Max} の間で指定してください。");
@@ -187,7 +211,9 @@ sealed class Board {
                 throw new InvalidDataException("画像が見つかりません　" + name);
         }
         var keys = new HashSet<string>();
+        var placed=placedOnly?new HashSet<string>(items.Where(p=>p.kind=="card").Select(p=>p.card)):null;
         foreach (var c in cards) {
+            if(placed!=null&&!placed.Contains(c.key))continue;
             if (string.IsNullOrEmpty(c.key) || !keys.Add(c.key) || string.IsNullOrWhiteSpace(c.name) || !(c.scale>0))
                 throw new InvalidDataException("カードの名前・識別子・倍率を確認してください。");
             if(!project.Standalone || !string.IsNullOrEmpty(c.back))CheckImage(c.back);

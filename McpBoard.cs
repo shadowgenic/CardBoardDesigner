@@ -213,10 +213,14 @@ sealed partial class Editor {
     }
     object ExportTool(D a) {
         var format=a.Need("format");
+        var scope=a.Get("scope");
+        bool catalog=scope=="cards";
+        if(a.ContainsKey("scope") && (format=="mzmurder" || a.ContainsKey("keys") || a.ContainsKey("objectIds")))
+            throw new ArgumentException("scope は一括出力用です。mzmurder、keys、objectIds とは併用できません。");
         if(format=="folder") {
             var output=new List<string>();
-            var index=BoardExport.Package(project,board,SetName,a.On("front",front.IsChecked==true),
-                LocalFile(a.Need("path")),a.Get("imageFormat")=="webp",output);
+            var index=BoardExport.Package(project,board,SetName,a.On("front",catalog||front.IsChecked==true),
+                LocalFile(a.Need("path")),a.Get("imageFormat")=="webp",output,catalog);
             return new{path=index,files=output,count=output.Count};
         }
         if(format=="mzmurder") {
@@ -226,15 +230,19 @@ sealed partial class Editor {
         }
         if(format=="html") {
             var path=OutputPath(a,".html");
-            string content=BoardExport.Html(project,board,SetName,a.On("front",front.IsChecked==true),a.On("flip"));
+            bool up=a.On("front",catalog||front.IsChecked==true),flip=a.On("flip");
+            string content=catalog?BoardExport.Catalog(project,board,SetName,up,flip):BoardExport.Html(project,board,SetName,up,flip);
             File.WriteAllText(path,content,new UTF8Encoding(false));
             return new{path};
         }
         var folder=LocalFile(a.Need("path"));
-        var list=a.ContainsKey("keys")?a.List<string>("keys").Distinct().Select(k=>CardFor(board,k)).ToList():
+        var list=scope=="board"?BoardExport.Cards(board,false).ToList():
+            a.ContainsKey("keys")?a.List<string>("keys").Distinct().Select(k=>CardFor(board,k)).ToList():
             a.ContainsKey("objectIds")?new List<Card>():board.cards;
-        var objects=a.List<int>("objectIds").Distinct().Select(i=>PieceFor(board,i)).ToArray();
-        if(objects.Any(p=>!BoardExport.IsObject(p)))throw new ArgumentException("デザインしたオブジェクトの番号を指定してください。");
+        var objects=scope=="board"?board.Layers().Where(p=>p.kind!="card").ToArray():
+            a.List<int>("objectIds").Distinct().Select(i=>PieceFor(board,i)).ToArray();
+        if(objects.Any(p=>p.kind=="card"))throw new ArgumentException("カードは keys で指定してください。");
+        if(a.ContainsKey("scope")&&list.Count+objects.Length==0)throw new ArgumentException("出力対象がありません。");
         int side=a.Get("side") switch {"front"=>1,"back"=>2,_=>0};
         Directory.CreateDirectory(folder);
         var files=new List<string>();var details=new List<object>();

@@ -45,11 +45,29 @@ static class BoardExport {
         }
         return count;
     }
-    public static bool IsObject(Piece p)=>p.kind is ("picture" or "floating" or "token") && p.sequence==null && DesignStore.Generated(p.image);
+    public static IEnumerable<Card> Cards(Board board,bool all) {
+        if(all)return board.cards;
+        var used=new HashSet<string>(board.items.Where(p=>p.kind=="card").Select(p=>p.card));
+        return board.cards.Where(c=>used.Contains(c.key));
+    }
+    public static string Prefix(Piece p)=>p.kind switch {"background"=>"Background","token"=>"Token","floating"=>"Floating",_=>"Object"};
     public static int ExportObject(Project project,Board board,Piece item,string folder,bool webp,List<string> written=null,List<object> details=null) {
-        string stem=Path.Combine(folder,$"Object{item.id:000}{Label(board.Name(item))}");
-        WriteImage(project,item.image,stem,webp,written,details);
-        return 1;
+        string stem=Path.Combine(folder,$"{Prefix(item)}{item.id:000}{Label(board.Name(item))}");
+        int count=0;
+        if(item.sequence!=null) {
+            var frames=project.Frames(item.image);
+            item.sequence.Check(frames.Count);
+            foreach(var key in frames.Take(item.sequence.maxFrames))
+                WriteImage(project,key,stem+$"_{++count:000}",webp,written,details);
+        } else {
+            WriteImage(project,item.image,stem,webp,written,details);
+            count++;
+        }
+        if(item.kind=="token" && item.args["usedImage"]!=item.image){
+            WriteImage(project,item.args["usedImage"],stem+"_Used",webp,written,details);
+            count++;
+        }
+        return count;
     }
     static void WriteImage(Project project,string key,string stem,bool webp,List<string> written,List<object> details) {
         if(!project.Images.TryGetValue(key,out var image))throw new FileNotFoundException("画像がありません　"+key);
@@ -61,34 +79,31 @@ static class BoardExport {
         stream.Write(bytes,0,bytes.Length);written?.Add(path);
         details?.Add(new{path,result.width,result.height,result.frames,result.fps,bytes=bytes.Length});
     }
-    public static string Package(Project project,Board board,string name,bool front,string folder,bool webp,List<string> files) {
-        board.Check(project,true);
+    public static string Package(Project project,Board board,string name,bool front,string folder,bool webp,List<string> files,bool catalog=false) {
+        if(catalog){
+            if(board.cards.Count==0)throw new InvalidOperationException("作成したカードがありません。");
+        } else {
+            if(board.items.Count==0)throw new InvalidOperationException("盤面に配置物がありません。");
+            board.Check(project,true,placedOnly:true);
+        }
         string directory=Path.Combine(folder,"images");
         Directory.CreateDirectory(directory);
         var faces=new Dictionary<string,(string front,string back)>();
         var pieces=new Dictionary<int,string>();
         string Link(int index)=>"images/"+Path.GetFileName(files[index]);
-        for(int i=0;i<board.cards.Count;i++) {
-            var card=board.cards[i];
+        foreach(var card in Cards(board,catalog)) {
             int start=files.Count;
-            int count=ExportCard(project,card,i+1,directory,0,webp,files);
+            int count=ExportCard(project,card,board.cards.IndexOf(card)+1,directory,0,webp,files);
             faces[card.key]=(Link(start),Link(start+count-1));
         }
-        foreach(var p in board.items.Where(p=>p.kind!="card")) {
-            string prefix=p.kind switch {"background"=>"Background","token"=>"Token","floating"=>"Floating",_=>"Object"};
-            string stem=Path.Combine(directory,$"{prefix}{p.id:000}{Label(board.Name(p))}");
+        if(!catalog)foreach(var p in board.items.Where(p=>p.kind!="card")) {
             int start=files.Count;
-            if(p.sequence!=null) {
-                int i=0;
-                foreach(var key in project.Frames(p.image).Take(p.sequence.maxFrames))
-                    WriteImage(project,key,stem+$"_{++i:000}",webp,files,null);
-            } else WriteImage(project,p.image,stem,webp,files,null);
-            if(p.kind=="token" && p.args["usedImage"]!=p.image)
-                WriteImage(project,p.args["usedImage"],stem+"_Used",webp,files,null);
+            ExportObject(project,board,p,directory,webp,files);
             pieces[p.id]=Link(start);
         }
         string Source(Piece p,bool up)=>p.kind!="card"?pieces[p.id]:up?faces[p.card].front:faces[p.card].back;
-        string content=Html(project,board,name,front,true,Source);
+        string content=catalog?Catalog(project,board,name,front,true,(c,up)=>up?faces[c.key].front:faces[c.key].back)
+            :Html(project,board,name,front,true,Source);
         string path=Path.Combine(folder,"index.html");
         for(int n=2;File.Exists(path);n++)path=Path.Combine(folder,$"index_{n}.html");
         using var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write);
@@ -97,18 +112,19 @@ static class BoardExport {
         return path;
     }
     public static Window Dialog(Window owner,Project project,Board board,string name,bool front) {
-        var dialog=new Window{MinWidth=560,MinHeight=520};
-        Setup(dialog,"エクスポート",660,800,owner);
+        var dialog=new Window{MinWidth=600,MinHeight=530};
+        Setup(dialog,"エクスポート",710,800,owner);
+        var scope=Choices(new[]{"盤面上の配置物","作成した全カード（未配置も含む）"},board.items.Count==0&&board.cards.Count>0?1:0);
         var format=Choices(new[]{"PNG / APNG","WebP / アニメーションWebP"});
         var sides=Choices(new[]{"表裏両方","表面だけ","裏面だけ"});
         var list=Col();
-        var objects=board.items.Where(IsObject).ToArray();
-        var checks=board.cards.Select((c,i)=>Check($"Card{i+1:000}　{c.name}",true))
-            .Concat(objects.Select(p=>Check($"Object{p.id:000}　{board.Name(p)}",true))).ToArray();
-        foreach(var check in checks)list.Children.Add(check);
+        var objects=board.Layers().Where(p=>p.kind!="card").ToArray();
+        var placed=Cards(board,false).ToArray();
+        Card[] cards=null;
+        CheckBox[] checks=null;
         void Select(bool on){foreach(var c in checks)c.IsChecked=on;}
         var mode=Choices(new[]{"表示中の面だけ","両面を含める（反転ボタン付き）"});
-        var status=Note("光の演出がある面は自動でアニメーションになります。同名画像には連番を付けます。");
+        var status=Note("");
         bool busy=false,stop=false;
         var close=Btn("閉じる",()=>{if(busy)stop=true;else dialog.Close();});
         var run=Btn("画像を一括書き出し",()=>{},true);
@@ -121,37 +137,63 @@ static class BoardExport {
             project.ExportGame(name,board,overwrite);
             status.Text="ゲーム用の盤面を出力しました　"+path;
         },true);
-        var settings=Docked(Scroll(list),Col(Text("盤面全体",17,Ink,true),
+        var summary=Note("");
+        var caption=Text("",15,Ink,true);
+        var settings=Docked(Scroll(list),Col(
             project.Standalone?null:Docked(Note($"data/CardPictures/{name}.json"),right:game),
-            Cells(2,format,package),
-            Note("指定フォルダには配置確認用のHTMLと、未配置のカードを含む全画像を出力します。非公開面の共有にご注意ください。"),
-            Docked(Text("画像を選んで書き出す",16,Ink,true),right:Row(Text("カードの面",12,Dim),sides)),
-            Docked(Text($"カード {board.cards.Count}　オブジェクト {objects.Length}",13,Accent,true),right:Row(Btn("全選択",()=>Select(true)),Btn("全解除",()=>Select(false))))),
-            Col(run,Note("アニメーションは1枚5 MB以内。必要に応じてコマ数と出力サイズを調整します。"),Text("盤面の配置資料　／　HTML",17,Ink,true),Docked(mode,right:html),
-            Note("画像・カード名・座標を含む制作者向けの資料です。両面を含めると非公開面も閲覧できます。連番は先頭画像で表示します。")));
+            Cells(2,Field("一括出力の対象",scope),Field("画像形式",format)),
+            summary,package,
+            Docked(mode,left:caption,right:html),
+            Note("フォルダ出力は表裏とHTMLを含みます。HTMLだけ保存する場合は含める面を選べます。"),
+            Docked(Text("画像だけを選んで書き出す",16,Ink,true),right:Row(Text("カードの面",12,Dim),sides)),
+            Docked(Note("下のチェックは画像だけの出力に適用します。"),right:Row(Btn("全選択",()=>Select(true)),Btn("全解除",()=>Select(false))))),
+            Col(run,Note("アニメーションは1枚5 MB以内。非公開面を含むファイルの共有にご注意ください。")));
+        void RefreshScope() {
+            bool catalog=scope.SelectedIndex==1;
+            cards=catalog?board.cards.ToArray():placed;
+            mode.ItemsSource=catalog?new[]{"表面だけ","両面を含める（反転ボタン付き）","裏面だけ（裏なしは表面）"}
+                :new[]{"表示中の面だけ","両面を含める（反転ボタン付き）"};
+            mode.SelectedIndex=0;
+            summary.Text=catalog?$"全 {cards.Length} 種をカード一覧順に出力します。背景やオブジェクトは含みません。"
+                :$"配置 {board.items.Count} 件（カード {cards.Length} 種・その他 {objects.Length} 件）。未配置カードは含みません。";
+            caption.Text=catalog?"カード見本一覧":"盤面の配置資料";
+            list.Children.Clear();
+            checks=cards.Select(c=>Check($"Card{board.cards.IndexOf(c)+1:000}　{c.name}",true))
+                .Concat(objects.Where(p=>!catalog).Select(p=>Check($"{Prefix(p)}{p.id:000}　{p.Kind()}　{board.Name(p)}",true))).ToArray();
+            foreach(var check in checks)list.Children.Add(check);
+            sides.IsEnabled=cards.Length>0;
+            package.IsEnabled=html.IsEnabled=run.IsEnabled=checks.Length>0;
+            status.Text=checks.Length==0?(catalog?"作成したカードがありません。":"盤面に配置物がありません。"):"光の演出がある面は自動でアニメーションになります。同名画像には連番を付けます。";
+        }
+        scope.SelectionChanged+=(_,__)=>RefreshScope();
+        RefreshScope();
         dialog.Content=Frame(Docked(settings,bottom:Docked(status,right:close)),Paper,15);
         dialog.Closing+=(_,e)=>{if(busy){stop=true;e.Cancel=true;}};
         package.Click+=async (_,__)=>{
             try {
-                string folder=Folder(dialog,"配置確認用のHTMLと画像の出力先を選択");
+                bool catalog=scope.SelectedIndex==1;
+                string title=caption.Text;
+                string folder=Folder(dialog,title+"と画像の出力先を選択");
                 if(folder==null)return;
                 bool webp=format.SelectedIndex==1;
                 settings.IsEnabled=close.IsEnabled=false;busy=true;
-                status.Text="画像と配置資料を出力しています…";
+                status.Text="画像と"+title+"を出力しています…";
                 var files=new List<string>();
-                string path=await System.Threading.Tasks.Task.Run(()=>Package(project,board,name,front,folder,webp,files));
-                status.Text=$"画像 {files.Count} 枚と配置資料を出力しました　"+path;
+                string path=await System.Threading.Tasks.Task.Run(()=>Package(project,board,name,catalog||front,folder,webp,files,catalog));
+                status.Text=$"画像 {files.Count} 枚と{title}を出力しました　"+path;
             } catch(Exception ex){status.Text=ex.GetBaseException().Message;}
             finally{busy=false;settings.IsEnabled=close.IsEnabled=true;}
         };
         html.Click+=async (_,__)=>{
             try {
-                var save=new Microsoft.Win32.SaveFileDialog{Filter="HTML|*.html",FileName=FileNames.Suggest(name,"Board"),DefaultExt=".html"};
+                bool catalog=scope.SelectedIndex==1;
+                var save=new Microsoft.Win32.SaveFileDialog{Filter="HTML|*.html",FileName=FileNames.Suggest(name,"Board")+(catalog?"_Cards":""),DefaultExt=".html"};
                 if(save.ShowDialog(dialog)!=true)return;
                 bool flip=mode.SelectedIndex==1;
+                bool up=mode.SelectedIndex!=2;
                 settings.IsEnabled=false;busy=true;stop=false;close.Content="中止";
-                status.Text="配置資料に画像を埋め込んでいます…";
-                var content=await System.Threading.Tasks.Task.Run(()=>Html(project,board,name,front,flip));
+                status.Text=caption.Text+"に画像を埋め込んでいます…";
+                var content=await System.Threading.Tasks.Task.Run(()=>catalog?Catalog(project,board,name,up,flip):Html(project,board,name,front,flip));
                 if(stop){status.Text="保存を中止しました。";return;}
                 File.WriteAllText(save.FileName,content,new UTF8Encoding(false));
                 status.Text="保存しました　"+save.FileName;
@@ -171,9 +213,9 @@ static class BoardExport {
                     if(!stop) {
                         bool useWebp=format.SelectedIndex==1;
                         int index=i,side=sides.SelectedIndex;
-                        total+=await System.Threading.Tasks.Task.Run(()=>index<board.cards.Count
-                            ?ExportCard(project,board.cards[index],index+1,folder,side,useWebp)
-                            :ExportObject(project,board,objects[index-board.cards.Count],folder,useWebp));
+                        total+=await System.Threading.Tasks.Task.Run(()=>index<cards.Length
+                            ?ExportCard(project,cards[index],board.cards.IndexOf(cards[index])+1,folder,side,useWebp)
+                            :ExportObject(project,board,objects[index-cards.Length],folder,useWebp));
                     }
                 }
                 status.Text=(stop?"中止　":"完了　")+$"{total} 枚　"+folder;
@@ -182,7 +224,26 @@ static class BoardExport {
         };
         return dialog;
     }
+    public static string Catalog(Project project,Board board,string name,bool front,bool flip,Func<Card,bool,string> external=null) {
+        if(board.cards.Count==0)throw new InvalidOperationException("作成したカードがありません。");
+        var sources=new Dictionary<string,int>();
+        object Face(Card card,bool up) {
+            string key=up?card.args["frontImage"]:card.back;
+            if(!project.Images.ContainsKey(key))throw new FileNotFoundException("画像がありません　"+key);
+            string source=external?.Invoke(card,up)??key;
+            if(!sources.TryGetValue(source,out int n))sources.Add(source,n=sources.Count);
+            return new {src=n,name=card.FaceName(up)};
+        }
+        var cards=board.cards.Select((card,i)=>{
+            bool hasBack=!string.IsNullOrEmpty(card.back);
+            return new {number=i+1,front=front||flip||!hasBack?Face(card,true):null,
+                back=hasBack&&(!front||flip)?Face(card,false):null};
+        }).ToArray();
+        var pictures=Sources(project,sources,external!=null);
+        return Page("CardCatalog.html",new {name,front,cards,pictures});
+    }
     public static string Html(Project project,Board board,string name,bool front,bool flip,Func<Piece,bool,string> external=null) {
+        if(board.items.Count==0)throw new InvalidOperationException("盤面に配置物がありません。");
         var sources=new Dictionary<string,int>();
         object Face(Piece p,string key,bool up) {
             if(!project.Images.TryGetValue(key,out var asset))throw new FileNotFoundException("画像がありません　"+key);
@@ -196,11 +257,16 @@ static class BoardExport {
             return new {p.id,p.x,p.y,p.origin,p.opacity,p.blendMode,p.scaleX,p.scaleY,
                 name=board.Name(p,front),altName=both?board.Name(p,!front):null,kind=p.Kind(),face=Face(p,key,front),alt=both?Face(p,other,!front):null};
         }).ToArray();
+        var pictures=Sources(project,sources,external!=null);
+        return Page("BoardPreview.html",new {name,board.width,board.height,front,layers,pictures});
+    }
+    static string[] Sources(Project project,Dictionary<string,int> sources,bool external) {
         var store=new DesignStore(project);
-        var pictures=sources.OrderBy(e=>e.Value).Select(e=>external!=null?e.Key:"data:image/png;base64,"+
+        return sources.OrderBy(e=>e.Value).Select(e=>external?e.Key:"data:image/png;base64,"+
             Convert.ToBase64String(AnimatedCard.Encode(project.Images[e.Key].Original(),store.Face(e.Key),false).bytes)).ToArray();
-        var data=new {name,board.width,board.height,front,layers,pictures};
-        using var stream=typeof(BoardExport).Assembly.GetManifestResourceStream("BoardPreview.html");
+    }
+    static string Page(string resource,object data) {
+        using var stream=typeof(BoardExport).Assembly.GetManifestResourceStream(resource);
         using var reader=new StreamReader(stream);
         string json=Json.Write(data).Replace("<","\\u003c").Replace(">","\\u003e").Replace("&","\\u0026");
         return reader.ReadToEnd().Replace("/*BOARD_DATA*/",json);

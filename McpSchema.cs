@@ -182,8 +182,8 @@ static class McpSchema {
                 ("columns",I(1)),("gap",I(0,99999)),("dx",N()),("dy",N()),("x",N()),("y",N()),("width",N(.0001,9999999)),("height",N(.0001,9999999)),
                 ("edge",E("left","centerX","right","top","centerY","bottom")),("handleX",I(-1,1)),("handleY",I(-1,1)),("snap",B()),("force",B()))),
         ["coordinates"]=("配置を左上・中心と移植先サイズに換算。",Obj(("width",N(.001,1000000)),("height",N(.001,1000000)),("origin",E("leftTop","center")),("anchor",E("center","leftTop")))),
-        ["export"]=("folder は path に配置HTMLと全画像（非公開面含む）を出力。imageFormat は png または webp。mzmurder はプロジェクトの data/CardPictures に現在の盤面を出力。name は省略で現在のセット名、path は指定しない。カード(keys)・作成したオブジェクト(objectIds)を一括PNG / WebP出力。両方省略で全カード。motion.effect 有効時はAPNG / アニメーションWebP（5MB以内）。path は画像の場合出力フォルダ、座標HTMLはファイル。flipで非公開面も含む。",
-            Obj(("format!",E("png","webp","html","mzmurder","folder")),("imageFormat",E("png","webp")),("name",S()),("path",S()),("keys",A(S())),("objectIds",A(I(1))),("side",E("both","front","back")),("front",B()),("flip",B()),("overwrite",B())))
+        ["export"]=("scope=board は盤面上の配置物と座標資料、cards は未配置含む全カードと見本一覧。folder は path にHTMLと両面画像を出力。imageFormat は png または webp。html は単体ファイルで flip=true なら両面。folder / html の既定は board。png / webp は画像のみ、既定は全カード。個別指定の keys・objectIds は scope と併用不可。演出はAPNG / アニメーションWebP（5MB以内）。mzmurder は path・scope を省き、data/CardPictures に出力。name は省略で現在のセット名。",
+            Obj(("format!",E("png","webp","html","mzmurder","folder")),("scope",E("board","cards")),("imageFormat",E("png","webp")),("name",S()),("path",S()),("keys",A(S())),("objectIds",A(I(1))),("side",E("both","front","back")),("front",B()),("flip",B()),("overwrite",B())))
     };
     public static object Catalog(D args) {
         var d=new D();var section=args.Get("section","choices");
