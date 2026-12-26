@@ -12,8 +12,8 @@ try {
     dotnet $compiler $options /define:MURDER_BOARD /target:winexe "/out:$output" $references $sources
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
     Get-Item -LiteralPath $output
-    $mcp = '..\MurderBoardMcp.exe'
-    dotnet $compiler $options /define:MURDER_BOARD /target:exe /main:MurderBoard.Mcp "/out:$mcp" $references $sources Mcp.cs McpSchema.cs McpBoard.cs McpDesign.cs
+    $mcp = '..\CardBoardDesignerMcp.exe'
+    dotnet $compiler $options /define:MURDER_BOARD /target:exe /main:MurderBoard.Mcp "/out:$mcp" $references $sources Mcp.cs McpSchema.cs McpBoard.cs McpDesign.cs McpEditing.cs
     if ($LASTEXITCODE -ne 0) { throw 'MCP build failed' }
     Get-Item -LiteralPath $mcp
 } finally { Pop-Location }

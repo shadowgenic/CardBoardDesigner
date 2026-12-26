@@ -72,6 +72,12 @@ static class UI {
     public static StackPanel Col(params UIElement[] children)=>Fill(new StackPanel(),children);
     public static UniformGrid Cells(int count,params UIElement[] children)=>Fill(new UniformGrid{Columns=count},children);
     public static StackPanel Field(string title,Control control)=>Col(Text(title,12,Dim),control);
+    public static Expander MurderSection(string title,UIElement content,bool expanded=true,Action<bool> changed=null) {
+        var section=new Expander{Header=Text("MZMurder用　"+title,13,Accent,true),Content=content,IsExpanded=expanded};
+        void Update(object sender,RoutedEventArgs e){if(e.OriginalSource==section)changed?.Invoke(section.IsExpanded);}
+        section.Expanded+=Update;section.Collapsed+=Update;
+        return section;
+    }
     public static Border Frame(UIElement child,Brush color,double pad=8)=>new(){Child=child,Background=color,Padding=new Thickness(pad)};
     public static ScrollViewer Scroll(UIElement child)=>new(){Content=child,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
     public static DockPanel Docked(UIElement body,UIElement top=null,UIElement bottom=null,UIElement left=null,UIElement right=null) {

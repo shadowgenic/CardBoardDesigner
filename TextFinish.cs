@@ -205,13 +205,28 @@ sealed class FinishBox {
 
 sealed partial class CardArt {
     double pixelScale;
-    void DrawLetter(FormattedText label,Point origin,TextFinish fx,Brush automatic,LetterRun[] runs) {
+    void DrawLetter(FormattedText label,Point origin,TextFinish fx,Brush automatic,LetterRun[] runs,FontWeight weight) {
         void ColorsForRuns() {
             foreach(var r in runs)if(!string.IsNullOrEmpty(r.color))label.SetForegroundBrush(Solid(Hex(r.color)),r.start,r.length);
+        }
+        // Many families map Bold and Black to the same face. Keep the surrounding heading unchanged.
+        void Emphasize(Brush brush,Geometry outline=null) {
+            if(weight<FontWeights.Bold)return;
+            foreach(var r in runs) {
+                if(!r.bold)continue;
+                var clip=label.BuildHighlightGeometry(origin,r.start,r.length);
+                if(clip==null || clip.IsEmpty())continue;
+                outline??=label.BuildGeometry(origin);
+                var color=string.IsNullOrEmpty(r.color)?brush:Solid(Hex(r.color));
+                g.PushClip(clip);
+                g.DrawGeometry(null,Stroke(color,Math.Max(.6,label.LineHeight*.03)),outline);
+                g.Pop();
+            }
         }
         if(fx==null || fx.fill==0 && fx.width==0 && fx.outerWidth==0 && fx.opacity==0 && fx.glow==0) {
             ColorsForRuns();
             g.DrawText(label,origin);
+            Emphasize(automatic);
             return;
         }
         var shape=label.BuildGeometry(origin);
@@ -255,6 +270,7 @@ sealed partial class CardArt {
             ColorsForRuns();
             g.DrawText(label,origin);
         }
+        Emphasize(fill,shape);
     }
     void SoftInk(Geometry shape,double width,string color,int opacity,int blur,int x,int y) {
         var paint=Solid(Hex(color));

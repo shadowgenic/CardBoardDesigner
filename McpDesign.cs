@@ -21,7 +21,7 @@ sealed partial class Editor {
         if(!incomplete && !project.Standalone || c.back!="")AssetFor(c.back);
         foreach(string k in new[]{"seToFront","seToBack"}) {
             var se=Json.Parse<Dictionary<string,string>>(c.args[k]);
-            if(!project.Sounds.Contains(se["name"]))throw new ArgumentException("SEがありません　"+se["name"]);
+            if(!project.Standalone && !project.Sounds.Contains(se["name"]))throw new ArgumentException("SEがありません　"+se["name"]);
         }
     }
     object CardTool(D a) {
@@ -45,6 +45,7 @@ sealed partial class Editor {
             if(op=="swap"){
                 if(string.IsNullOrEmpty(c.back))throw new ArgumentException("裏面が未設定です。");
                 (c.back,c.args["frontImage"])=(c.args["frontImage"],c.back);
+                if(project.MurderSettings)(c.args["frontCaption"],c.args["backCaption"])=(c.args["backCaption"],c.args["frontCaption"]);
                 if(!string.IsNullOrEmpty(c.backName))(c.name,c.backName)=(c.backName,c.name);
             }
             if(op=="duplicate")c=b.DuplicateCard(c);
@@ -53,8 +54,8 @@ sealed partial class Editor {
         EditFields(c,a);
         if(op=="update") {
             var store=new DesignStore(project);
-            if(!a.Obj("args").ContainsKey("frontImage"))c.args["frontImage"]=store.RenameFace(c.args["frontImage"],oldName,c.name);
-            if(!a.ContainsKey("back"))c.back=store.RenameFace(c.back,oldBack,c.FaceName(false));
+            if(!a.Obj("args").ContainsKey("frontImage"))store.RenameFace(c,true,oldName,c.name,project.MurderSettings && !a.Obj("args").ContainsKey("frontCaption"));
+            if(!a.ContainsKey("back"))store.RenameFace(c,false,oldBack,c.FaceName(false),project.MurderSettings && !a.Obj("args").ContainsKey("backCaption"));
         }
         Commit(b);return new{card=c};
     }
@@ -64,6 +65,7 @@ sealed partial class Editor {
         if(action=="list")return new{cards=project.ReadTemplates().Select(c=>new{c.key,c.name}),designs=store.Names()};
         string name=a.Need("name");
         if(a.Get("type")=="design") {
+            if(action=="rename")throw new ArgumentException("rename はカードテンプレート専用です。");
             string path=store.Template(name);
             if(action=="save")throw new ArgumentException("design の save_template を使用してください。");
             if(!File.Exists(path))throw new FileNotFoundException("書式がありません。");
@@ -74,6 +76,12 @@ sealed partial class Editor {
         if(action!="save" && original==null)throw new ArgumentException("カードテンプレートがありません。");
         if(action=="get")return new{template=original,editableArgs=McpSchema.EditableArgs(original.args)};
         if(action=="delete")project.UpdateTemplate(original,null);
+        else if(action=="rename") {
+            var updated=Json.Copy(original);
+            updated.name=a.Need("newName").Trim();
+            project.UpdateTemplate(original,updated);
+            name=updated.name;
+        }
         else {
             if(original!=null && !a.On("overwrite"))throw new IOException("同名のテンプレートがあります。");
             var c=a.ContainsKey("key")?CardFor(board,a.Need("key")).Independent(name):original==null?new Card():Json.Copy(original);
@@ -105,12 +113,15 @@ sealed partial class Editor {
         if(All("stamp"))d.stamp=t.stamp;
         if(All("motion"))d.motion=t.motion;
         if(All("image")){d.image=t.image;d.plain=t.plain;d.white=t.white;}
-        if(a.On("includeText")){d.title=t.title;d.body=t.body;d.titleRuns=t.titleRuns;d.bodyRuns=t.bodyRuns;d.labels=t.labels;}
+        if(a.On("includeText")){d.title=t.title;d.body=t.body;d.titleRuns=t.titleRuns;d.bodyRuns=t.bodyRuns;d.labels=t.labels;d.captionStyle=t.captionStyle;}
         return d;
     }
     static void Theme(CardDesign d,int i) {
         d.style=i;d.color=CardDesign.Colors[i];d.accent=CardDesign.Accent(i);d.brightness=CardDesign.Light[i];
-        d.seed=CardDesign.Samples[i];d.titleFont=d.bodyFont=CardDesign.Fonts[CardDesign.Type[i]];d.plain=false;d.expandedPatterns=true;
+        d.seed=CardDesign.Samples[i];d.plain=false;d.expandedPatterns=true;
+        string family=CardDesign.Fonts[CardDesign.Type[i]];
+        if(CardFontBox.Previous(CardFontBox.FieldKind.Title)==null)d.titleFont=CardFontBox.Initial(CardFontBox.FieldKind.Title,family);
+        if(CardFontBox.Previous(CardFontBox.FieldKind.Body)==null)d.bodyFont=CardFontBox.Initial(CardFontBox.FieldKind.Body,family);
         if(!d.symmetryChosen)d.symmetry=i==21?4:0;
     }
     sealed class DraftFace {
@@ -155,18 +166,36 @@ sealed partial class Editor {
         var keys=a.ContainsKey("keys")?a.List<string>("keys").Distinct().ToList():
             a.ContainsKey("key")?new List<string>{a.Need("key")}:new List<string>();
         if(multiPreview && keys.Count*(side=="both"?2:1)>36)throw new ArgumentException("一括プレビューは36面ずつ指定してください。");
-        if(!objectMode && (apply || multiPreview) && keys.Count==0)throw new ArgumentException("適用先の key または keys が必要です。");
+        string templateTarget=a.ContainsKey("cardTemplate")?a.Need("cardTemplate").Trim():null;
+        if(templateTarget!=null && (objectMode || a.ContainsKey("key") || a.ContainsKey("keys") || a.On("syncName")))
+            throw new ArgumentException("cardTemplate には key、keys、objectId、syncName を併用できません。");
+        if(!objectMode && templateTarget==null && (apply || multiPreview) && keys.Count==0)throw new ArgumentException("適用先の key または keys が必要です。");
         if(create && keys.Count>0)throw new ArgumentException("既存カードの編集は apply を使ってください。");
         var cardsToEdit=keys.Select(k=>CardFor(b,k)).ToList();
-        if(create && !objectMode) {
+        Card originalTemplate=null;
+        if(templateTarget!=null) {
+            originalTemplate=project.ReadTemplates().FirstOrDefault(c=>c.name==templateTarget);
+            if(create && originalTemplate!=null)throw new IOException("同名のカードテンプレートがあります。");
+            if(!create && originalTemplate==null)throw new ArgumentException("カードテンプレートがありません。");
+            if(apply && !a.On("overwrite"))throw new IOException("テンプレートの直接更新には overwrite=true が必要です。");
+            cardsToEdit.Add(create?new Card{name=templateTarget,backName=a.Get("backName").Trim()}:Json.Copy(originalTemplate));
+        } else if(create && !objectMode) {
             var card=new Card{name=a.Get("name"),backName=a.Get("backName").Trim()};
             cardsToEdit.Add(card);b.cards.Add(card);
             if(pair=="none" && !project.Standalone)pair="blank";
         }
         if(cardsToEdit.Count==0)cardsToEdit.Add(null);
         var patch=a.Obj("patch");
+        var textEdits=a.List<D>("textEdits");
+        var labelEdits=a.List<D>("labelEdits");
+        bool autoCaption=a.On("autoCaption",project.MurderSettings || a.On("forceCaption"));
+        if(a.On("forceCaption") && !autoCaption)throw new ArgumentException("forceCaption と autoCaption=false は併用できません。");
+        if(a.On("skipUneditable") && a.On("convert"))throw new ArgumentException("skipUneditable と convert はどちらか一つを指定してください。");
+        var skipped=new List<object>();
+        bool FromCaption(Card c,CardDesign recipe,bool front)=>front && !patch.ContainsKey("body") && !a.On("includeText") &&
+            recipe.body==c.args["frontCaption"];
         var faces=new List<DraftFace>();
-        var previews=new List<(string key,bool front,BitmapSource picture)>();
+        var previews=new List<(string key,bool front,BitmapSource picture,string caption)>();
         var template=a.ContainsKey("template")?BatchDesignDialog.Normalize(Json.Read<CardDesign>(store.Template(a.Need("template")))):null;
         if(a.ContainsKey("sourceKey")) {
             if(template!=null)throw new ArgumentException("template と sourceKey はどちらか一つを指定してください。");
@@ -193,13 +222,17 @@ sealed partial class Editor {
         foreach(var card in cardsToEdit)foreach(bool isFront in side=="both"?new[]{true,false}:new[]{side=="front"}) {
             string key=card==null?piece?.image??"":isFront?card.args["frontImage"]:card.back;
             var existing=store.Face(key);
+            if(existing==null && !objectMode && (apply || multiPreview) && a.On("skipUneditable")) {
+                skipped.Add(new{card.key,side=isFront?"front":"back"});continue;
+            }
             if(objectMode && existing==null && key!="" && imported==null && !a.On("clearImage"))imported=AssetFor(key).Original();
             if(!objectMode && existing==null && !string.IsNullOrEmpty(key) && apply && !a.On("convert"))
                 throw new ArgumentException("元画像のみのカードです。作り直す場合は convert=true。");
             if(existing==null && op=="read" && card!=null && template==null)
                 return new{editable=false,image=key};
             var d=existing??new CardDesign{frame=0,interior=0,seed=CardDesign.Samples[0],expandedPatterns=true,
-                title=isFront?card?.name??"":card?.backName??"",body=isFront && (apply || multiPreview)?card?.args["frontCaption"]??"":""};
+                titleFont=CardFontBox.Initial(CardFontBox.FieldKind.Title),bodyFont=CardFontBox.Initial(CardFontBox.FieldKind.Body),
+                title=isFront?(templateTarget==null?card?.name??"":""):card?.backName??"",body=isFront && autoCaption && (apply || op=="preview")?card?.args["frontCaption"]??"":""};
             if(card!=null && apply && a.ContainsKey("backName")) {
                 if(isFront && side=="front" && pair=="none")throw new ArgumentException("裏面名だけの変更には card update を使用してください。");
                 if(!isFront) {
@@ -213,6 +246,7 @@ sealed partial class Editor {
             d=BatchDesignDialog.Normalize(d);
             if(template!=null)WithTemplate(d,template,a);
             if(a.ContainsKey("theme"))Theme(d,a.Int("theme"));
+            if(a.On("resetPalette")){d.color=CardDesign.Colors[d.style];d.accent=CardDesign.Accent(d.style);d.brightness=CardDesign.Light[d.style];}
             if(a.On("regenerate")){d.seed=Guid.NewGuid().GetHashCode()&int.MaxValue;d.expandedPatterns=true;d.plain=false;if(d.frame==8)d.frame=0;}
             if(a.On("clearImage")){d.image="";d.plain=false;if(d.size==CardDesign.OriginalSize)d.size=0;}
             if(imported!=null) {
@@ -232,6 +266,9 @@ sealed partial class Editor {
             if(gradient>=3 && gradient!=d.ramp.kind)d.ramp=ColorRamp.Preset(gradient);
             if(a.On("clearMotif"))d.stamp=new MotifLayer();
             d=Mcp.Patch(d,patch);
+            EditLabels(d,labelEdits);
+            EditText(d,textEdits);
+            foreach(var label in d.labels)LetterRun.Resolve(LetterRun.Lines(label.text),label.runs);
             if(motifImage!=null) {
                 d.stamp.Art=motifImage;d.stamp.asset="";
                 if(!patch.Obj("stamp").ContainsKey("source"))d.stamp.source=1;
@@ -271,7 +308,11 @@ sealed partial class Editor {
                 if(proposal!="compare")image=null;
             }
             if(d.plain && image==null)throw new ArgumentException("plain には持ち込み画像が必要です。");
-            if(op=="read")return new{editable=true,design=d,image=key};
+            string CaptionPreview()=>objectMode?null:card==null?(autoCaption?d.Caption():""):
+                autoCaption?store.NextCaption(card,isFront,d,a.On("forceCaption"),FromCaption(card,d,isFront)):
+                card.args[isFront?"frontCaption":"backCaption"];
+            if(op=="read")return new{editable=true,design=d,image=key,caption=CaptionPreview()};
+            if(op=="text_preview")return TextPreview(d,a);
             if(op=="save_template") {
                 string path=store.Template(a.Need("name"));
                 if(File.Exists(path) && !a.On("overwrite"))throw new IOException("同名の書式があります。");
@@ -288,10 +329,10 @@ sealed partial class Editor {
                     replyImage=current;
                 }
                 if(multiPreview) {
-                    previews.Add((card.key,isFront,replyImage));
+                    previews.Add((card.key,isFront,replyImage,CaptionPreview()));
                     continue;
                 }
-                return new{design=d,analysis=guide?.Summary};
+                return new{design=d,analysis=guide?.Summary,caption=CaptionPreview()};
             }
             if(op=="export") {
                 string path=OutputPath(a,".png",".webp");
@@ -315,6 +356,7 @@ sealed partial class Editor {
             if(pair!="none")faces.Add(new DraftFace{card=card,front=false,recipe=pair=="cover"?CardReference.Cover(d,card.backName):d.Reverse()});
         }
         if(multiPreview) {
+            if(previews.Count==0)return new{columns=0,faces=Array.Empty<object>(),skipped};
             int columns=Math.Min(4,previews.Count);
             var visual=new DrawingVisual();
             using(var dc=visual.RenderOpen())for(int i=0;i<previews.Count;i++){
@@ -325,7 +367,7 @@ sealed partial class Editor {
             }
             var sheet=new RenderTargetBitmap(columns*320,240*((previews.Count+columns-1)/columns),96,96,PixelFormats.Pbgra32);
             sheet.Render(visual);replyImage=sheet;
-            return new{columns,faces=previews.Select(v=>new{v.key,side=v.front?"front":"back"})};
+            return new{columns,faces=previews.Select(v=>new{v.key,side=v.front?"front":"back",v.caption}),skipped};
         }
         // Verify all faces before publishing. Revisions use new keys, so undo
         // and older board sets retain their original PNGs.
@@ -334,14 +376,22 @@ sealed partial class Editor {
             if(f.recipe.stamp.Art!=null && f.recipe.stamp.asset=="" && f.recipe.stamp.Art==faces[0].recipe.stamp.Art)
                 f.recipe.stamp.asset=faces[0].recipe.stamp.asset;
             f.key=store.Publish(f.recipe,f.bitmap);
-            if(f.front)f.card.args["frontImage"]=f.key;else f.card.back=f.key;
+            bool explicitSide=side=="both" || (side=="front")==f.front;
+            store.ApplyFace(f.card,f.front,f.key,f.recipe,explicitSide && a.On("forceCaption"),
+                apply && FromCaption(f.card,f.recipe,f.front),autoCaption);
+        }
+        if(templateTarget!=null) {
+            if(faces.Count>0)project.UpdateTemplate(originalTemplate,cardsToEdit.Single());
+            if(tab==LibraryTab.Templates)Tab(tab);
+            return new{template=project.ReadTemplates().Single(c=>c.name==templateTarget),faces=faces.Count,skipped};
         }
         if(apply && side=="front" && pair=="none" && a.On("syncName")) {
             foreach(var card in cardsToEdit.Where(c=>string.IsNullOrEmpty(c.backName)))
-                card.back=store.RenameFace(card.back,CardFor(board,card.key).name,card.name);
+                store.RenameFace(card,false,CardFor(board,card.key).name,card.name,autoCaption);
         }
         Commit(b,selection.Select(p=>p.id).ToArray());
-        return new{cards=cardsToEdit.Select(c=>new{c.key,c.name,c.backName,front=c.args["frontImage"],c.back}),faces=faces.Count,dirty=Dirty};
+        return new{cards=cardsToEdit.Select(c=>new{c.key,c.name,c.backName,front=c.args["frontImage"],c.back,
+            frontCaption=c.args["frontCaption"],backCaption=c.args["backCaption"]}),faces=faces.Count,skipped,dirty=Dirty};
     }
 }
 #endif

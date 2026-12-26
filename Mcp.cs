@@ -54,7 +54,7 @@ static class Mcp {
                     case "initialize":
                         string version=args.Get("protocolVersion");
                         result=new {protocolVersion=version is "2024-11-05" or "2025-03-26" or "2025-06-18" or "2025-11-25"?version:"2025-11-25",
-                            capabilities=new {tools=new {listChanged=false}},serverInfo=new{name="murder-board",version="1.0.0"},
+                            capabilities=new {tools=new {listChanged=false}},serverInfo=new{name="cardboard-designer",version="1.0.0"},
                             instructions="workspace open でフォルダまたは作品を開く。catalog は全設定と選択値。編集後に workspace save を呼ぶ。MCP専用セッションの画面は view show。"};
                         break;
                     case "ping":result=new {};break;
@@ -104,12 +104,12 @@ sealed partial class Editor {
     public object Call(string tool,D a) {
         if(!IsEnabled || moving!=null || OwnedWindows.OfType<Window>().Any(w=>w.IsVisible))
             throw new InvalidOperationException("手動操作中です。開いているダイアログまたはドラッグを完了してください。");
-        if(project==null && tool is not ("workspace" or "catalog" or "view" or "state"))
+        if(project==null && tool is not ("workspace" or "catalog" or "view" or "state" or "fonts"))
             throw new InvalidOperationException("最初に workspace の open で制作フォルダかMZMurderのプロジェクトを開いてください。");
         replyImage=null;
         object answer=tool switch {
             "workspace"=>Workspace(a),"state"=>State(a),"catalog"=>McpSchema.Catalog(a),
-            "assets"=>Assets(a),"events"=>Events(a),"view"=>ViewTool(a),
+            "assets"=>Assets(a),"events"=>Events(a),"view"=>ViewTool(a),"fonts"=>FontTool(a),
             "card"=>CardTool(a),"design"=>DesignTool(a),"templates"=>TemplatesTool(a),
             "piece"=>PieceTool(a),"arrange"=>Arrange(a),"coordinates"=>Coordinates(a),
             "export"=>ExportTool(a),_=>throw new ArgumentException(tool)
@@ -151,6 +151,8 @@ sealed partial class Editor {
         start=board?.pictureIdStart,end=board?.pictureIdEnd,cards=board?.cards.Count,items=board?.items.Count,
         selected=selection.Select(p=>p.id).ToArray(),undo=undo.Count,redo=redo.Count,front=front.IsChecked,grid=lines.IsChecked,
         tab=tab.ToString().ToLowerInvariant(),search=search.Text,folder=folders.Selection,
+        showMurderSettings=project?.MurderSettings,pictureRangeExpanded=pictureRange.IsExpanded,
+        cardSettingsExpanded=project?.CardSettingsExpanded,captionExpanded=project?.CaptionExpanded,
         snap=grid.IsChecked,step=Step,zoom,imageKind=ImageKinds[imageKind.SelectedIndex],cardPicture=project?.Installed,sequenceController=project?.SequenceInstalled
     };
     object State(D a) {
@@ -194,14 +196,19 @@ sealed partial class Editor {
             if((nextBoard.width!=nextProject.Width || nextBoard.height!=nextProject.Height) && !a.On("allowResize"))
                 throw new ArgumentException("画面サイズに差があります。座標を維持して開く場合は allowResize=true。");
             if(project?.Root!=root || project?.Standalone!=standalone){copiedPieces=null;copiedCards=null;}
-            project=nextProject;
+            SetProject(nextProject);
             Title=UI.AppTitle+"　｜　MCP　｜　"+root;
-            importEvent.Visibility=standalone?Visibility.Collapsed:Visibility.Visible;
             home.Visibility=Visibility.Collapsed;workspace.Visibility=tools.Visibility=Visibility.Visible;
             Reset(nextBoard,name,work?raw:null,json);folders.Populate(project);
             return Summary();
         }
         if(project==null)throw new InvalidOperationException("workspace open が必要です。");
+        if(action=="set_name"){
+            string name=a.Need("name").Trim();
+            project.FileName(name);
+            file.Text=name;
+            return Summary();
+        }
         if(action=="list")return new{sets=Directory.Exists(project.Folder)?Directory.GetFiles(project.Folder,"*.cardwork").Select(Path.GetFileNameWithoutExtension).ToArray():Array.Empty<string>()};
         if(action=="new") {
             CheckSwitch(a);project.FileName(a.Need("name"));Reset(project.Empty(),a.Need("name"));return Summary();

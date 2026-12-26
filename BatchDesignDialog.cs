@@ -57,19 +57,19 @@ sealed class BatchDesignDialog:Window {
     public BatchDesignDialog(Window owner,Project project,Board board,List<Card> picked) {
         this.project=project;this.board=board;this.picked=picked;
         store=new DesignStore(project);
-        Setup(this,"カードデザインの一括変更　｜　MZMurder",1220,820,owner);
+        Setup(this,"カードデザインの一括変更"+(project.MurderSettings?"　｜　MZMurder":""),1220,820,owner);
         MinWidth=1000;MinHeight=620;
         foreach(var card in board.cards) {
             var ids=board.items.Where(p=>p.kind=="card" && p.card==card.key).Select(p=>"#"+p.id).ToArray();
-            locations[card]=ids.Length==0?"未配置":string.Join("  ",ids);
+            locations[card]=ids.Length==0?"未配置":project.MurderSettings?string.Join("  ",ids):$"{ids.Length} 枚配置";
         }
         targets.UnionWith(picked);
         var selected=Btn("盤面の選択に戻す",()=>{targets.Clear();targets.UnionWith(picked);SelectionUpdated();});
         selected.IsEnabled=picked.Count>0;
-        var left=Docked(Scroll(rows),Col(Text("対象カード",16,Ink,true),summary,Field("カード名・ピクチャ番号で検索",search),
+        var left=Docked(Scroll(rows),Col(Text("対象カード",16,Ink,true),summary,Field(project.MurderSettings?"カード名・ピクチャ番号で検索":"カード名で検索",search),
             Cells(2,Btn("表示分を選択",()=>{targets.UnionWith(VisibleCards());SelectionUpdated();}),
                 Btn("全解除",()=>{targets.Clear();SelectionUpdated();})),selected),
-            Note("同じカードを置いた全番号に反映します。「見本」でそのカードの書式を使えます。"));
+            Note("同じカードのすべての配置に反映します。「見本」でそのカードの書式を使えます。"));
         left.Width=293;left.Margin=new Thickness(0,0,12,0);
         saved.ItemsSource=store.Names();
         if(saved.Items.Count>0)saved.SelectedIndex=0;

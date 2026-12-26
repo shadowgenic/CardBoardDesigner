@@ -2,15 +2,15 @@
 
 マーダーミステリーの証拠品や手札、場所札、盤面を作る Windows 用のデスクトップアプリです。文章と装飾を別々に編集でき、誤字を直すと画像も作り直せます。
 
-**[操作マニュアルと70テーマの見本](manual.html)**　·　[Codex・MCPの設定](../MCP.md)　·　[MZMurder全体の説明](../README.md)
+**[操作マニュアルと70テーマの見本](manual.html)**　·　[Codex・MCPの設定と全引数](manual.html#mcp)
 
 ## 使い始める
 
-Windows x64、.NET Framework 4.8 が必要です。[CardBoardDesigner.exe](../CardBoardDesigner.exe) を起動します。アプリはブラウザやネット接続なしで動きます。
+Windows x64、.NET Framework 4.8 が必要です。ソースから使う場合は下記のビルド手順を実行し、親フォルダの `CardBoardDesigner.exe` を起動します。アプリはブラウザやネット接続なしで動きます。
 
 1. カードだけ作るときは「制作フォルダを開く」で任意の作品フォルダを選びます。ゲーム用は「MZMurderのプロジェクトを開く」で `game.rmmzproject` を選びます。
 2. 「＋ カードを作る」で名前を付け、表面の文字・デザインを開きます。「見本一覧」でテーマを選び、名前と本文を入力します。必要なら裏面も作ります。
-3. 背景とピクチャ番号の範囲を決め、カードや画像をドラッグします。番号は配置ごとに割り当てられます。
+3. 背景を決め、カードや画像をドラッグします。通常の制作フォルダでは、右上の「MZMurder用の設定を表示」をオンにするとピクチャ番号やキャプションなどを編集できます。
 4. セット名を入力し、Ctrl+S で保存します。ほかの環境で使うデータは「エクスポート」で出力します。
 
 ## デザインの使い分け
@@ -31,18 +31,36 @@ Windows x64、.NET Framework 4.8 が必要です。[CardBoardDesigner.exe](../Ca
 | 指定フォルダへエクスポート | `index.html` と `images/` 。未配置カードや非公開面を含むため配布範囲に注意 |
 | MZMurderへエクスポート | `data/CardPictures/セット名.json` と必要な生成静止画を `img/pictures/MurderCards/` に出力 |
 
-**バックアップは元の素材と `Designer/` を含む作品フォルダごと**取ってください。ゲームでは [CardPicture.js](../js/plugins/CardPicture.js) の「盤面セットの読込」に拡張子を除いたセット名を指定します。連番には [SequenceController.js](../js/plugins/SequenceController.js) も使います。
+**バックアップは元の素材と `Designer/` を含む作品フォルダごと**取ってください。ゲームでは MZMurder 側の `CardPicture.js` の「盤面セットの読込」に拡張子を除いたセット名を指定します。連番には `SequenceController.js` も使います。
 
 ## MCP と開発者向け情報
 
-[MurderBoardMcp.exe](../MurderBoardMcp.exe) はローカルの stdio サーバーです。GUIとは別の編集セッションを開きます。同じ作業ファイルを同時に更新しないでください。登録は任意です。ファイルの読み書きと未公開のカード内容を扱えるため、接続先を確認してください。
+`CardBoardDesignerMcp.exe` はローカルの stdio サーバーです。GUIとは別の編集セッションを開きます。同じ作業ファイルを同時に更新しないでください。登録は任意です。ファイルの読み書きと未公開のカード内容を扱えるため、接続先を確認してください。
 
 ビルドには .NET SDK の Roslyn と .NET Framework 4.8 の参照アセンブリを使います。このフォルダで次のコマンドを実行すると親フォルダの2本の実行ファイルを更新します。テストだけなら2行目から実行できます。
 
 ```powershell
 .\build.ps1
 python -B .\test_mcp.py
-python -B .\test_mcp.py ..\MurderBoardMcp.exe --windows
+python -B .\test_mcp.py ..\CardBoardDesignerMcp.exe --windows
 ```
 
 テストは Python 3 で一時フォルダに作品を作り、実際のサーバーと通信します。通常は表示・非表示のみ省きます。3行目は画面表示を含めた全操作を試す場合のコマンドです。
+
+Codex CLI に登録する場合は、ビルド後にこのフォルダで実行します。
+
+```powershell
+codex mcp add cardboard-designer -- (Get-Item -LiteralPath ..\CardBoardDesignerMcp.exe).FullName
+```
+
+| ツール | 主な操作 |
+| --- | --- |
+| `workspace` / `state` | 開く、セット名の変更、保存、検証、履歴、カード・配置の取得 |
+| `view` / `catalog` | 画面表示、MZMurder用の設定と折りたたみ、盤面プレビュー、使い方、全選択肢 |
+| `fonts` / `assets` | 書体の検索・見本・初期設定・履歴、画像と効果音、配置前の連番確認 |
+| `card` / `templates` | 表裏、キャプション、スイッチ、効果音、テンプレートの作成・改名・削除 |
+| `design` | 画像解析、比較、文字の部分編集、自由配置、表裏の生成、一括適用、テンプレートの直接編集 |
+| `piece` / `arrange` | 配置、移動、変形、整列、複製、貼り付け、固定、連番、トークン |
+| `events` / `coordinates` / `export` | イベント取込、座標変換、静止画・アニメーション・HTML・ゲーム用データの出力 |
+
+通常の制作フォルダでは `view settings` の `showMurderSettings` を有効にすると、ゲーム用の設定とキャプション自動作成を使えます。詳細な例と引数検索は、ダウンロードした `manual.html` をブラウザで開いて「11　MCP操作」を参照してください。

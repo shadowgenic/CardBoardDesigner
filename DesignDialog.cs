@@ -16,37 +16,101 @@ namespace MurderBoard;
 sealed class CardFontBox:ComboBox {
     static readonly string[] Common={"游明朝","游ゴシック","BIZ UDPゴシック","ＭＳ ゴシック","UD デジタル 教科書体","メイリオ","BIZ UD明朝","ＭＳ 明朝","Yu Gothic UI","Segoe UI","Georgia"};
     static readonly XmlLanguage Japanese=XmlLanguage.GetLanguage("ja-JP");
+    internal static readonly FontFamily[] Installed=Fonts.SystemFontFamilies.ToArray();
+    internal static string Display(FontFamily f)=>f.FamilyNames.TryGetValue(Japanese,out string jp)?jp:f.Source;
+    internal static FontFamily Find(string name)=>string.IsNullOrWhiteSpace(name)?null:
+        Installed.FirstOrDefault(f=>string.Equals(f.Source,name,StringComparison.OrdinalIgnoreCase))??
+        Installed.FirstOrDefault(f=>f.FamilyNames.Values.Contains(name,StringComparer.OrdinalIgnoreCase));
+    public enum FieldKind { Title,Body,Free }
+    sealed class History {
+        public string[] last=new string[3],recent=Array.Empty<string>();
+        public string latest="";
+    }
+    static readonly string HistoryPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "CardBoardDesigner","fonts.json");
+    static readonly History history=LoadHistory();
+    static History LoadHistory() {
+        try {
+            if(File.Exists(HistoryPath)) {
+                var data=Json.Read<History>(HistoryPath);
+                if(data?.last?.Length==3 && data.recent!=null)return data;
+            }
+        } catch(Exception e) when(e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException) {}
+        return new History();
+    }
+    internal static FontFamily Previous(FieldKind kind)=>Find(history.last[(int)kind])??Find(history.latest);
+    internal static FontFamily[] Recent()=>history.recent.Select(Find).Where(f=>f!=null && !CardDesign.Fonts.Contains(f.Source)).Distinct().Take(5).ToArray();
+    internal static string[] Standard()=>CardDesign.Fonts.Where(n=>Find(n)!=null).ToArray();
+    public static string Initial(FieldKind kind,string fallback=null)=>(Previous(kind)??Find(fallback)??
+        CardDesign.Fonts.Select(Find).FirstOrDefault(f=>f!=null)??Installed.First()).Source;
+    readonly FieldKind kind;
+    void Remember()=>SelectFont(kind,Family,true);
+    internal static bool SelectFont(FieldKind kind,string family,bool persist) {
+        if(Find(family)==null)throw new ArgumentException("未インストールのフォントです。");
+        history.latest=history.last[(int)kind]=family;
+        if(!CardDesign.Fonts.Contains(family,StringComparer.OrdinalIgnoreCase))
+            history.recent=new[]{family}.Concat(history.recent).Distinct(StringComparer.OrdinalIgnoreCase).Take(5).ToArray();
+        if(!persist)return false;
+        try {Project.SaveJson(HistoryPath,history);}
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException) {return false;}
+        return true;
+    }
     public string Family {get;private set;}
     bool updating;
-    public CardFontBox() {
+    public CardFontBox(FieldKind kind) {
+        this.kind=kind;
         SetResourceReference(StyleProperty,typeof(ComboBox));
         MaxDropDownHeight=430;
-        SetFamily(CardDesign.Fonts[0]);
+        SetFamily(Initial(kind));
+        DropDownOpened+=(_,__)=>{if(shownRecent!=history.recent)SetFamily(Family);};
         SelectionChanged+=(_,__)=>{
             if(updating || SelectedIndex<0)return;
             if(SelectedIndex==Items.Count-1) {
                 SetFamily(Family);
                 Dispatcher.BeginInvoke(new Action(()=>Guard(Browse)));
-            } else if(SelectedIndex<Common.Length)Family=CardDesign.Fonts[SelectedIndex];
+            } else if(SelectedItem is ComboBoxItem item && item.Tag is string name) {
+                Family=name;
+                Remember();
+            }
         };
+    }
+    string[] shownRecent;
+    public void UseThemeFont(string name) {
+        if(Previous(kind)==null)SetFamily(Initial(kind,name));
     }
     public void SetFamily(string value) {
         updating=true;
         Family=value;
-        int index=Array.IndexOf(CardDesign.Fonts,value);
-        Items.Clear();
-        foreach(var name in Common)Items.Add(name);
-        if(index<0){index=Items.Count;Items.Add(value);}
-        Items.Add("その他のフォント…");
-        SelectedIndex=index;
-        updating=false;
+        var current=Find(value);
+        int index=-1;
+        void Add(FontFamily f,string label) {
+            if(f==null)return;
+            if(f==current)index=Items.Count;
+            Items.Add(new ComboBoxItem{Content=label,Tag=f.Source,ToolTip=label});
+        }
+        try {
+            Items.Clear();
+            shownRecent=history.recent;
+            var recent=Recent();
+            if(recent.Length>0) {
+                Items.Add(new ComboBoxItem{Content="最近使ったフォント",IsEnabled=false,FontSize=12});
+                foreach(var f in recent)Add(f,Display(f));
+                Items.Add(new Separator());
+            }
+            for(int i=0;i<Common.Length;i++)Add(Find(CardDesign.Fonts[i]),Common[i]);
+            if(index<0 && current!=null)Add(current,Display(current));
+            if(index<0) {
+                index=Items.Count;
+                Items.Add(new ComboBoxItem{Content="未インストール　"+value,ToolTip=value+"（未インストール）",IsEnabled=false});
+            }
+            Items.Add("その他のフォント…");
+            SelectedIndex=index;
+        } finally {updating=false;}
     }
     void Browse() {
         var dialog=new Window{MinWidth=480,MinHeight=390};
         Setup(dialog,"その他のフォント",645,578,Window.GetWindow(this));
-        var families=Fonts.SystemFontFamilies.Select(f=>new {
-            Name=f.FamilyNames.TryGetValue(Japanese,out string jp)?jp:f.Source,Family=f
-        }).OrderBy(f=>f.Name).ToList();
+        var families=Installed.Select(f=>new {Name=Display(f),Family=f}).OrderBy(f=>f.Name).ToList();
         var search=Box();
         var list=new ListBox{DisplayMemberPath="Name",Margin=new Thickness(4)};
         var sample=Box("夜明けの手紙　あいうえお　ABC 123");
@@ -55,6 +119,7 @@ sealed class CardFontBox:ComboBox {
         var accept=Btn("このフォントを使う",()=>{
             if(list.SelectedItem==null)return;
             SetFamily(families.First(f=>f==list.SelectedItem).Family.Source);
+            Remember();
             dialog.DialogResult=true;
         },true);
         accept.IsDefault=true;
@@ -92,7 +157,7 @@ sealed partial class DesignDialog:Window {
         surface=Choices(CardDesign.Surfaces),pairMode=Choices(new[]{"文字なし","名前入り表紙"}),
         sizes=Choices(CardDesign.Sizes.Select((s,i)=>i==CardDesign.OriginalSize?"元画像のサイズ":$"{s.w} × {s.h} px")),
         templates=new(){IsEditable=true,Width=205};
-    readonly CardFontBox titleFont=new(),bodyFont=new();
+    readonly CardFontBox titleFont=new(CardFontBox.FieldKind.Title),bodyFont=new(CardFontBox.FieldKind.Body);
     readonly FinishBox titleFinish,bodyFinish;
     readonly RampBox ramp;
     readonly FrameworkElement rimWidth;
@@ -100,13 +165,15 @@ sealed partial class DesignDialog:Window {
     readonly Slider titleX=Range(0,100),titleY=Range(0,100),bodyX=Range(0,85),spacing=Range(95,210),
         shade=Range(0,100),rimScale=Range(45,145);
     readonly RichCardText title=new(true),body=new(false);
+    readonly ComboBox captionStyle=Choices(CardDesign.CaptionStyles);
+    readonly CheckBox forceCaption=Check("キャプションを強制上書き");
     readonly TextBox color=Box(),accent=Box(),seed=Box();
     readonly Slider density=Range(0,100),strength=Range(0,100),complexity=Range(0,100),titleSize=Range(9,80);
     static Slider Range(double min,double max)=>new(){Minimum=min,Maximum=max,TickFrequency=1,IsSnapToTickEnabled=true,
         Margin=new Thickness(6,4,7,4),VerticalAlignment=VerticalAlignment.Center};
     readonly Slider light=Range(0,100),letter=Range(12,45),top=Range(0,95),bottom=Range(0,35),margin=Range(0,35);
     readonly CheckBox centered=Check("本文を中央揃え"),plain=Check("持ち込み画像に文字だけ載せる"),
-        white=Check("白文字"),pair=Check("裏面も作る");
+        pair=Check("裏面も作る");
     readonly TextBlock message=Note(""),source=Text("",12,Dim),pixels=Text("",12,Mint);
     readonly Image preview=new(){Stretch=Stretch.Uniform,Margin=new Thickness(23)};
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(110)};
@@ -129,6 +196,11 @@ sealed partial class DesignDialog:Window {
     public string BackName="";
     readonly bool batch;
     public CardDesign Draft=>d;
+    CardDesign backDraft;
+    public void ApplyTo(Card card) {
+        store.ApplyFace(card,front,Key,d,forceCaption.IsChecked==true,autoCaption:project.MurderSettings);
+        if(BackKey!=null)store.ApplyFace(card,false,BackKey,backDraft,autoCaption:project.MurderSettings);
+    }
     public BitmapSource DraftImage=>image;
     public DesignDialog(Window owner,Project project,bool front,string current,string name,bool makeBack)
         :this(owner,project,front,current,name,makeBack,null,null) {}
@@ -144,12 +216,14 @@ sealed partial class DesignDialog:Window {
         batch=draft!=null;
         var existing=batch?draft.Copy():store.Face(current);
         initialTitle=existing?.title.Replace("\r","").Replace("\n","").Trim();
-        d=existing??new CardDesign{title=name,seed=CardDesign.Samples[0],frame=0,expandedPatterns=true};
+        d=existing??new CardDesign{title=name,seed=CardDesign.Samples[0],frame=0,expandedPatterns=true,
+            titleFont=titleFont.Family,bodyFont=bodyFont.Family};
         if(objectMode && existing==null && !string.IsNullOrEmpty(current)) {
             bitmap=project.Images[current].Original();
             d.size=CardDesign.OriginalSize;d.nativeWidth=bitmap.PixelWidth;d.nativeHeight=bitmap.PixelHeight;d.plain=true;
         }
-        Setup(this,objectMode?"オブジェクトの文字とデザイン　｜　MZMurder":batch?"一括変更する書式を編集　｜　MZMurder":(front?"表面":"裏面")+"の文字とデザイン　｜　MZMurder",1250,820,owner);
+        var windowTitle=objectMode?"オブジェクトの文字とデザイン":batch?"一括変更する書式を編集":(front?"表面":"裏面")+"の文字とデザイン";
+        Setup(this,windowTitle+(project.MurderSettings?"　｜　MZMurder":""),1250,820,owner);
         MinWidth=980;MinHeight=610;
         templates.ItemsSource=store.Names();
         pair.IsChecked=makeBack;
@@ -171,7 +245,7 @@ sealed partial class DesignDialog:Window {
             }
             return Col(Docked(field,left:Row(Text(name,13,Ink,true),chip,Text("#",13,Dim))),colors);
         }
-        interior.ToolTip="枠や地模様とは別に配置します。文字がある面では透かしになります。";
+        interior.ToolTip="枠や地模様とは別に配置します。文字がある面では透かしになります。\n「空欄時に紋章」はカード名（見出し）と本文が両方とも空のときだけ、中央にテーマの紋章を描きます。";
         family.ToolTip="配置が「なし」のときに系統を選ぶと、全体にランダムに配置します。";
         complexity.ToolTip="線の重なりや、ひとつの飾りの細工を調整します。";
         ramp=new RampBox(Customize,c=>Part("グラデーション",c,12));
@@ -215,7 +289,7 @@ sealed partial class DesignDialog:Window {
             SliderLabel("明るさ",light),Field("画像サイズ",sizes),
             Text("持ち込み画像",15,Ink,true),
             Cells(2,Btn(project.Standalone?"制作フォルダ":"プロジェクト",PickProject),Btn("画像ファイル",PickImage)),
-            Docked(source,right:Btn("解除",()=>ImageBase(null,""))),plain,white,
+            Docked(source,right:Btn("解除",()=>ImageBase(null,""))),plain,
             Note("「元画像のサイズ」で枠の縦横比を保てます。「文字だけ」では元画像を全面に使います。"));
         titleFinish=new(true,Queue,()=>ComparePart(6));bodyFinish=new(false,Queue,()=>ComparePart(7));
         titleFinish.Other=bodyFinish;bodyFinish.Other=titleFinish;
@@ -224,14 +298,18 @@ sealed partial class DesignDialog:Window {
             Note("個別指定中は、左右余白を本文の右余白として使います。"));
         void TogglePosition() {positions.Visibility=manual.IsChecked==true?Visibility.Visible:Visibility.Collapsed;Queue();}
         manual.Checked+=(_,__)=>TogglePosition();manual.Unchecked+=(_,__)=>TogglePosition();TogglePosition();
+        forceCaption.ToolTip="今回だけ、この面の手入力分も含めて置き換えます。生成する内容が空ならキャプションも空になります。";
         var edit=Col(objectMode?null:Text(batch?"見本の文面（変更されません）":"印刷する内容",16,Ink,true),
-            batch?null:Note("文字を選択して色・サイズを変更できます。選択なしで次の入力に適用します。"),
+            batch?null:Note("文字を選択して書式を変更できます。選択なしで次の入力に適用します。"),
             Text(objectMode?"見出し":"カード名（改行可）",12,Dim),batch?null:title.Toolbar,title,Field(objectMode?"見出しの書体":"カード名の書体",titleFont),
             SliderLabel("名前サイズ",titleSize),titleFinish.View,Text("本文",12,Dim),batch?null:body.Toolbar,body,Field("本文の書体",bodyFont),
             SliderLabel("本文サイズ",letter),bodyFinish.View,centered,
+            objectMode || batch || !project.MurderSettings?null:MurderSection("キャプション",Col(Field("カード名の表示",captionStyle),forceCaption,
+                Note("反映時にカード名と本文を追記します。編集前の文と一致する末尾は更新します。")),
+                project.CaptionExpanded,on=>project.CaptionExpanded=on),
             Text("文字の位置",15,Ink,true),manual,positions,SliderLabel("本文の上端 ％",top),SliderLabel("本文行高 %",spacing),
             SliderLabel("下余白 ％",bottom),SliderLabel("左右余白 ％",margin),
-            Note("長い文章は枠内に合わせて縮小します。入力内容はゲーム中のキャプションとは別に保存します。"));
+            Note("長い文章は枠内に合わせて縮小します。"));
         var left=Scroll(art);left.Width=307;
         if(objectMode) {
             titleFinish.View.Header=Text("見出しの装飾　縁取り・影・光彩",13,Accent,true);
@@ -277,11 +355,11 @@ sealed partial class DesignDialog:Window {
             if(!symmetryChosen)symmetry.SelectedIndex=ThemeId==21?4:0;
             settingTheme=false;
             string font=CardDesign.Fonts[CardDesign.Type[ThemeId]];
-            titleFont.SetFamily(font);bodyFont.SetFamily(font);
+            titleFont.UseThemeFont(font);bodyFont.UseThemeFont(font);
             plain.IsChecked=false;
             Queue();
         };
-        foreach(var b in new[]{centered,plain,white})b.Click+=(_,__)=>Queue();
+        foreach(var b in new[]{centered,plain})b.Click+=(_,__)=>Queue();
         LoadFields(d,bitmap);
         Loaded+=(_,__)=>{if(objectMode)objectName.Focus();else if(batch)styles.Focus();else if(existing!=null){body.Focus();body.CaretPosition=body.Document.ContentEnd;}else title.Focus();};
     }
@@ -476,7 +554,8 @@ sealed partial class DesignDialog:Window {
                 Math.Min(58,value.letter+17):Math.Min(41,value.letter+12);
             letter.Value=value.letter;
             top.Value=value.top;bottom.Value=value.bottom;margin.Value=value.margin;
-            centered.IsChecked=value.centered;white.IsChecked=value.white;
+            centered.IsChecked=value.centered;d.white=value.white;
+            captionStyle.SelectedIndex=value.captionStyle;
             plain.IsChecked=value.plain && bitmap!=null;
         } finally {loading=false;}
         TryPreview();
@@ -490,6 +569,7 @@ sealed partial class DesignDialog:Window {
         timer.Stop();
         ReadParticles();
         title.ReadText(out d.title,out d.titleRuns);body.ReadText(out d.body,out d.bodyRuns);d.style=ThemeId;
+        d.captionStyle=captionStyle.SelectedIndex;
         if(!int.TryParse(seed.Text,out d.seed) || d.seed<0)throw new ArgumentException("模様番号は0～2147483647で指定してください。");
         d.color=color.Text.Trim().TrimStart('#').ToUpperInvariant();
         if(d.color.Length!=6 || !d.color.All(Uri.IsHexDigit))throw new ArgumentException("色は6桁のカラーコードで指定してください。");
@@ -510,8 +590,8 @@ sealed partial class DesignDialog:Window {
         d.motion=new CardMotion{effect=effect.SelectedIndex,route=route.SelectedIndex,tone=tone.SelectedIndex,
             intensity=(int)intensity.Value,seconds=(int)seconds.Value};
         d.margin=(int)margin.Value;d.top=(int)top.Value;d.bottom=(int)bottom.Value;
-        d.centered=centered.IsChecked==true;d.plain=plain.IsChecked==true && image!=null;d.white=white.IsChecked==true;
-        plain.IsEnabled=image!=null;white.IsEnabled=d.plain;
+        d.centered=centered.IsChecked==true;d.plain=plain.IsChecked==true && image!=null;
+        plain.IsEnabled=image!=null;
         interior.IsEnabled=family.IsEnabled=complexity.IsEnabled=!d.plain;
         if(freeText!=null) {
             d.labels=freeText.Read();
@@ -588,7 +668,10 @@ sealed partial class DesignDialog:Window {
         Read();
         if(batch){DialogResult=true;return;}
         Key=store.Publish(d,image);
-        if(front && pair.IsChecked==true)BackKey=store.Publish(pairMode.SelectedIndex==1?CardReference.Cover(d,BackName):d.Reverse(),null);
+        if(front && pair.IsChecked==true) {
+            backDraft=pairMode.SelectedIndex==1?CardReference.Cover(d,BackName):d.Reverse();
+            BackKey=store.Publish(backDraft,null);
+        }
         DialogResult=true;
     }
 }

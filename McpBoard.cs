@@ -29,9 +29,9 @@ sealed partial class Editor {
     object Assets(D a) {
         string action=a.Need("action");
         if(action=="sequence_preview") {
-            var piece=PieceFor(board,a.Int("id"));
-            var seq=piece.sequence??throw new ArgumentException("連番を設定した配置を指定してください。");
-            var frames=project.Frames(piece.image);
+            var piece=a.ContainsKey("id")?PieceFor(board,a.Int("id")):null;
+            var frames=project.Frames(a.ContainsKey("key")?a.Need("key"):piece?.image??throw new ArgumentException("id か連番の先頭画像 key を指定してください。"));
+            var seq=Mcp.Patch(piece?.sequence??new Sequence{maxFrames=frames.Count},a.Obj("sequence"));
             seq.Check(frames.Count);
             var waits=seq.Waits();
             int Wait(int i)=>Math.Max(1,i<waits.Length?waits[i]:seq.defaultWait);
@@ -74,9 +74,14 @@ sealed partial class Editor {
     }
     object ViewTool(D a) {
         var op=a.Need("action");
+        if(op=="help")return new{instructions=HelpText};
         if(op=="show"){Show();Activate();}
         if(op=="hide")Hide();
         if(board==null)return Summary();
+        if(a.ContainsKey("showMurderSettings"))SetMurderSettings(a.On("showMurderSettings"));
+        if(a.ContainsKey("pictureRangeExpanded"))pictureRange.IsExpanded=a.On("pictureRangeExpanded");
+        if(a.ContainsKey("cardSettingsExpanded"))project.CardSettingsExpanded=a.On("cardSettingsExpanded");
+        if(a.ContainsKey("captionExpanded"))project.CaptionExpanded=a.On("captionExpanded");
         if(a.ContainsKey("tab"))Tab((LibraryTab)Enum.Parse(typeof(LibraryTab),a.Get("tab"),true));
         if(a.ContainsKey("imageKind"))imageKind.SelectedIndex=Array.IndexOf(ImageKinds,a.Get("imageKind"));
         if(a.ContainsKey("folder")){

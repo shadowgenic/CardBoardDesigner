@@ -292,6 +292,9 @@ sealed class CardWork {
 sealed class Project {
     public readonly string Root;
     public readonly bool Standalone;
+    public bool ShowMurderSettings;
+    public bool MurderSettings=>!Standalone || ShowMurderSettings;
+    public bool CardSettingsExpanded=true,CaptionExpanded=true;
     public const string Extension=".cardwork";
     public string AuthorFolder=>Path.Combine(Root,"Designer");
     public string LegacyFolder=>Path.Combine(Root,Standalone?"CardAssets":"MurderBoardEditor");

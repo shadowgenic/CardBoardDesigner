@@ -13,6 +13,31 @@ namespace MurderBoard;
 // The recipe belongs to the authoring project. The game sees only the finished PNG.
 sealed class CardDesign {
     public string title="",body="",image="",color="35518A";
+    public int captionStyle;
+    public static readonly string[] CaptionStyles={"【カード名】","「カード名」","『カード名』","〈カード名〉","［カード名］","カード名（記号なし）","カード名なし（本文のみ）"};
+    public string Caption() {
+        var name=LetterRun.Lines(title).Replace("\n","").Trim();
+        var text=LetterRun.Lines(body).Trim();
+        if(name=="" || captionStyle==6)return text;
+        if(captionStyle>=0 && captionStyle<5)name=CaptionStyles[captionStyle].Replace("カード名",name);
+        return text==""?name:name+"\n"+text;
+    }
+    public string MergeCaption(string current,string previous,bool force=false,bool renameOnly=false) {
+        string next=Caption();
+        if(force)return next;
+        current=LetterRun.Lines(current??"");
+        // Replace only an intact block at a line boundary. Keep all manually entered lines above it.
+        if(!string.IsNullOrEmpty(previous)) {
+            if(current==previous)return next;
+            if(current.EndsWith("\n"+previous,StringComparison.Ordinal)) {
+                string prefix=current.Substring(0,current.Length-previous.Length-1);
+                return next==""?prefix:prefix+"\n"+next;
+            }
+        }
+        if(renameOnly || next=="" || current==next || current.EndsWith("\n"+next,StringComparison.Ordinal))return current;
+        if(string.IsNullOrWhiteSpace(current))return next;
+        return current+(current.EndsWith("\n",StringComparison.Ordinal)?"":"\n")+next;
+    }
     public LetterRun[] titleRuns=Array.Empty<LetterRun>(),bodyRuns=Array.Empty<LetterRun>();
     public int style,seed=137,brightness=35,symmetry,size,font,letter=23,top=23,bottom=13,margin=12;
     public int nativeWidth,nativeHeight;
@@ -43,7 +68,7 @@ sealed class CardDesign {
     public static readonly string[] Patterns={"おまかせ","無地","小さなモチーフ","唐草ダマスク","青海波","星の砂","幾何タイル","彫刻の細線","砂金の粒","薔薇の壁紙","組み紐格子","月と星座","羽根の織物","水晶のモザイク","便箋","ドット","方眼","活字の列","擦り傷","二重菱","スート","麻の葉","タータン","木目","六芒星","蜂の巣","さざ波","七宝","山形","小枝","星図","回路","流れ星と音符","ゲームボタン","編み上げ","ハートとローター","五線譜","ダイヤの光","ネコ柄","骨","足跡","牧柵","稜線","針葉樹林","丸太","三日月","天使の翼","尖頭窓","業火","逆五芒星","ピッチ","赤黒の縦縞","縫い目","コート","フラッグ","イコライザー","雪山の稜線","森のシルエット","山荘の灯り","丘の牧場","音の波","スピードバー"};
     public static readonly string[] Surfaces={"標準","ベルベット","天窓の光","夕映え","羊皮紙","星雲","月明かり"};
     public static readonly string[] Headings={"おまかせ","細い飾り罫","リボンの帯","銘板","文字のみ","余白見出し"};
-    public static readonly string[] Interiors={"なし","中央に配置","全体にランダム","中央＋ランダム","従来の紋章"};
+    public static readonly string[] Interiors={"なし","中央に配置","全体にランダム","中央＋ランダム","空欄時に紋章"};
     public static readonly string[] Families={"おまかせ","粒子系","枠系","紐系","花と葉","星と結晶","テーマの紋章","クリップ","指紋","錠前","封筒","帽子","スペード","桜","提灯","鳥居","学帽","心電図","フラスコ","羅針盤","列車","鍵","仮面","押し葉","チップ","マイク","コントローラー","リボン","ハートとローター","ハート","音符","ネコ","犬","肉球","牛","山","針葉樹","山荘","うさぎ","翼と光輪","教会","悪魔","燭台","サッカーボール","ラグビーボール","野球ボール","バスケットボール","観覧車","イコライザー"};
     public static string Accent(int style)=>style switch {
         2=>"59F7FF",5=>"FFF8F2",7=>"71FFBB",9=>"9FF9EE",10=>"D5B4CB",13 or 17=>"C9EBFF",3=>"F6AC6D",
@@ -174,12 +199,29 @@ sealed class DesignStore {
         project.Images.Add(key,new Asset(path,1));
         return key;
     }
-    public string RenameFace(string key,string previous,string current) {
-        if(!Generated(key) || string.IsNullOrWhiteSpace(previous) || previous==current || string.IsNullOrWhiteSpace(current))return key;
+    public string NextCaption(Card card,bool front,CardDesign design,bool force,bool fromCaption) {
+        var old=Face(front?card.args["frontImage"]:card.back);
+        var field=front?"frontCaption":"backCaption";
+        var current=card.args[field];
+        return design.MergeCaption(current,old?.Caption()??(fromCaption?current:null),force);
+    }
+    public void ApplyFace(Card card,bool front,string key,CardDesign design,bool force=false,bool fromCaption=false,bool autoCaption=true) {
+        if(autoCaption)card.args[front?"frontCaption":"backCaption"]=NextCaption(card,front,design,force,fromCaption);
+        if(front)card.args["frontImage"]=key;
+        else card.back=key;
+    }
+    public void RenameFace(Card card,bool front,string previous,string current,bool updateCaption=true) {
+        string key=front?card.args["frontImage"]:card.back;
+        if(!Generated(key) || string.IsNullOrWhiteSpace(previous) || previous==current || string.IsNullOrWhiteSpace(current))return;
         var d=Face(key);
-        if(d==null || d.title!=previous)return key;
+        if(d==null || d.title!=previous)return;
+        var before=d.Caption();
         d.Rename(current);
-        return Publish(d,string.IsNullOrEmpty(d.image)?null:LoadImage(ImageFile(d.image)));
+        string updated=Publish(d,string.IsNullOrEmpty(d.image)?null:LoadImage(ImageFile(d.image)));
+        var field=front?"frontCaption":"backCaption";
+        if(updateCaption)card.args[field]=d.MergeCaption(card.args[field],before,renameOnly:true);
+        if(front)card.args["frontImage"]=updated;
+        else card.back=updated;
     }
 }
 
@@ -472,8 +514,7 @@ sealed partial class CardArt {
         foreach(string part in runs.Any(r=>r.size>0)?text.Split('\n'):new[]{text}) {
             int end=offset+part.Length;
             var local=runs.Where(r=>r.start<end && r.start+r.length>offset && part.Length!=0)
-                .Select(r=>new LetterRun{start=Math.Max(offset,r.start)-offset,length=Math.Min(r.start+r.length,end)-Math.Max(offset,r.start),
-                    color=r.color,size=r.size}).ToArray();
+                .Select(r=>r.Slice(Math.Max(offset,r.start)-offset,Math.Min(r.start+r.length,end)-Math.Max(offset,r.start))).ToArray();
             var sized=local.Where(r=>r.size>0).ToArray();
             double height=sized.Select(r=>r.size).DefaultIfEmpty().Max();
             if(height==0 || sized.Sum(r=>r.length)<part.Length)height=Math.Max(max,height);
@@ -487,7 +528,7 @@ sealed partial class CardArt {
                 var label=new FormattedText(block.text==""?" ":block.text,CultureInfo.GetCultureInfo("ja-JP"),
                     FlowDirection.LeftToRight,type,size,brush??ink,1.0){MaxTextWidth=space,TextAlignment=heading || d.centered?TextAlignment.Center:TextAlignment.Left,
                     LineHeight=block.height*size/max*(heading?1.27:d.lineSpacing/100d),Trimming=TextTrimming.None};
-                foreach(var r in block.runs)if(r.size>0)label.SetFontSize(r.size*size/max,r.start,r.length);
+                foreach(var r in block.runs)r.Apply(label,size/max,weight);
                 total+=label.Height;
                 if(total>bottom-top || label.Width>space+.1)break;
                 labels.Add(label);
@@ -495,7 +536,7 @@ sealed partial class CardArt {
             if(labels.Count!=blocks.Count)continue;
             double y=manual?(heading?h*d.titleY/100d-total/2:top):heading||d.centered?(bottom+top-total)/2:top;
             for(int i=0;i<labels.Count;i++) {
-                DrawLetter(labels[i],new Point(margin,y),fx,brush??ink,blocks[i].runs);
+                DrawLetter(labels[i],new Point(margin,y),fx,brush??ink,blocks[i].runs,weight);
                 y+=labels[i].Height;
             }
             return;

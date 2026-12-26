@@ -52,8 +52,10 @@ def test(server, root):
             assert result["structuredContent"] == json.loads(text)
             return result["structuredContent"]
 
-    assert rpc("initialize", dict(protocolVersion="2025-11-25", capabilities={},
-                                  clientInfo=dict(name="test", version="1")))["protocolVersion"] == "2025-11-25"
+    init = rpc("initialize", dict(protocolVersion="2025-11-25", capabilities={},
+                                  clientInfo=dict(name="test", version="1")))
+    assert init["protocolVersion"] == "2025-11-25"
+    assert init["serverInfo"]["name"] == "cardboard-designer"
     rpc("notifications/initialized")
     assert rpc("ping") == {}
     tools = rpc("tools/list")["tools"]
@@ -65,21 +67,64 @@ def test(server, root):
         for tool in tools:
             Draft202012Validator.check_schema(tool["inputSchema"])
     assert not call("state")["opened"]
+    assert "MZMurder" in call("view","help")["instructions"]
+    settings = call("fonts", "settings")
+    assert settings["title"] and settings["body"] and settings["free"]
+    choices = call("fonts", "list", limit=32)["fonts"]
+    chosen = next((f for f in choices if f["family"] not in settings["standard"]), choices[0])
+    assert call("fonts", "list", query=chosen["name"])["total"] > 0
+    call("fonts", "preview", family=chosen["family"], sample="見本 ABC", image=True)
+    call("fonts", "select", target="free", family="Missing-Font-99999888", fail=True)
+    updated = call("fonts", "select", target="free", family=chosen["family"])
+    assert updated["free"] == chosen["family"] and not updated["persisted"]
+    if chosen["family"] not in settings["standard"]:
+        assert updated["recent"][0] == chosen and len(updated["recent"]) <= 5
     assert len(call("catalog", section="all")["choices"]["style"]) >= 20
     cards = root / "制作"
     cards.mkdir()
     assert call("workspace", "open", path=str(cards), mode="folder")["standalone"]
+    assert not call("state")["showMurderSettings"]
+    assert call("design", "preview", patch=dict(title="非表示"))["caption"] == ""
+    view = call("view", "settings", showMurderSettings=True, pictureRangeExpanded=False,
+                cardSettingsExpanded=False, captionExpanded=False)
+    assert view["showMurderSettings"] and not any(view[k] for k in ("pictureRangeExpanded","cardSettingsExpanded","captionExpanded"))
+    assert call("view", "settings", pictureRangeExpanded=True, cardSettingsExpanded=True, captionExpanded=True)["captionExpanded"]
     call("workspace", "new", name="Tests")
+    assert call("workspace", "set_name", name="新規セット")["set"] == "新規セット"
+    assert not list(cards.glob("*.cardwork"))
+    call("workspace", "set_name", name="Tests")
+    direct = call("design", "create",cardTemplate="直接作成",patch=dict(title="文書", body="封印"))["template"]
+    assert direct["args"]["frontCaption"] == "【文書】\n封印" and call("state")["cards"] == 0
+    call("design","apply",cardTemplate="直接作成",side="back",patch=dict(title="裏面"),fail=True)
+    call("design","apply",cardTemplate="直接作成",side="back",patch=dict(title="裏面"),overwrite=True)
+    call("templates","rename",name="直接作成",newName="整理済")
+    assert call("design","read",cardTemplate="整理済",side="back")["design"]["title"] == "裏面"
+    call("templates","delete",name="整理済")
+    assert not call("state")["cards"]
     if "--windows" in sys.argv:
         assert call("view", "show")["visible"]
         assert not call("view", "hide")["visible"]
     call("export", format="mzmurder", fail=True)
     call("workspace", "range", start=20, end=80)
     assert len(call("design", "samples", image=True)["themes"]) == 70
-    runs = [dict(start=2, length=1, size=42, color="FF0044"), dict(start=3, length=1, color="00AAEE")]
-    design = dict(title="青い鍵", body="🌙\n重要な証拠", titleRuns=[dict(start=2, length=1, size=46)],
+    runs = [dict(start=2, length=1, size=42, color="FF0044", bold=True, underline=True, strikethrough=True),
+            dict(start=3, length=1, color="00AAEE")]
+    design = dict(title="青い鍵", body="🌙\n重要な証拠", titleRuns=[dict(start=2, length=1, size=46, underline=True)],
                   bodyRuns=runs, bodyFinish=dict(width=1, fill=3, glow=25, ramp=dict(kind=2)))
     call("design", "preview", patch=design, image=True)
+    field = call("design","text_preview",patch=design,dark=True,image=True)
+    assert field["text"] == design["body"] and field["runs"][0] == runs[0] and field["dark"]
+    edits = [dict(target="body", start=2, length=2, toggle="underline"),
+             dict(target="body", start=2, length=1, bold=False, text="重大"),
+             dict(target="title", start=2, length=1, clear=True)]
+    result = call("design", "preview", patch=design, textEdits=edits, image=True)
+    assert result["caption"] == "【青い鍵】\n🌙\n重大要な証拠"
+    assert not result["design"]["titleRuns"]
+    first_run, second_run = result["design"]["bodyRuns"]
+    assert first_run == dict(runs[0], length=2, bold=False)
+    assert second_run["start"] == 4 and second_run["color"] == "00AAEE" and second_run["underline"]
+    call("design", "preview", patch=design, textEdits=[dict(target="body",start=99)], fail=True)
+    call("design", "preview", patch=design, textEdits=[dict(target="title",size=4)], fail=True)
     call("design", "preview", patch=dict(body="a", bodyRuns=runs), fail=True)
     call("design", "preview", patch=dict(bady="aa"), fail=True)
     # Compare the full range of ornamentation in the usual component controls.
@@ -109,12 +154,25 @@ def test(server, root):
     assert call("design", "read", template="LightTest")["design"]["ramp"] == dict(kind=7, angle=175, x=50, y=23, reach=95)
     card = call("design", "create", patch=design, theme=1, pair="cover", backName="証拠品")["cards"][0]
     key = card["key"]
+    def captions(k):
+        args = call("card", "get", key=k)["card"]["args"]
+        return args["frontCaption"], args["backCaption"]
+
+    assert captions(key) == ("【青い鍵】\n" + design["body"], "【証拠品】")
+    call("design", "apply", key=key, textEdits=[dict(target="body",start=0,length=0,text="追加")], autoCaption=False)
+    assert captions(key)[0] == "【青い鍵】\n" + design["body"]
+    call("workspace", "undo")
+    call("design", "apply", key=key, autoCaption=False, forceCaption=True, fail=True)
+    palette = call("design", "read", key=key, resetPalette=True)["design"]
+    assert palette["color"] == "1D695D"
     assert call("design", "read", key=key, side="back")["design"]["bodyRuns"] == []
     assert call("design", "read", key=key, side="back")["design"]["title"] == "証拠品"
     call("card", "update", key=key, backName="未調査")
+    assert captions(key)[1] == "【未調査】"
     assert call("design", "read", key=key, side="back")["design"]["title"] == "未調査"
     data = call("design", "read", key=key)["design"]
     assert data["bodyRuns"][0] == runs[0]
+    assert data["titleRuns"][0]["underline"] and not data["bodyRuns"][1]["bold"]
     call("design", "preview", patch=data, image=True)
     call("assets", "preview", key=card["front"], image=True)
     assert call("assets", "fonts", limit=3)["total"] > 0
@@ -133,6 +191,19 @@ def test(server, root):
     before_swap = call("card", "get", key=copy)["card"]
     swapped = call("card", "swap", key=copy)["card"]
     assert swapped["name"] == "未調査" and swapped["backName"] == before_swap["name"]
+    assert captions(copy) == (before_swap["args"]["backCaption"], before_swap["args"]["frontCaption"])
+    call("card", "update", key=copy, args=dict(frontCaption="手入力", backCaption="裏の注記"))
+    call("design", "apply", key=copy, patch=dict(title="鍵", body="初稿", captionStyle=1))
+    assert captions(copy) == ("手入力\n「鍵」\n初稿", "裏の注記")
+    call("design", "apply", key=copy, patch=dict(body="修正", captionStyle=2))
+    call("design", "apply", key=copy, patch=dict(body="修正"))
+    assert captions(copy) == ("手入力\n『鍵』\n修正", "裏の注記")
+    call("design", "apply", key=copy, patch=dict(captionStyle=6))
+    assert captions(copy) == ("手入力\n修正", "裏の注記")
+    call("design", "apply", key=copy, side="back", forceCaption=True, patch=dict(title="封筒", body="未開封", captionStyle=5))
+    assert captions(copy) == ("手入力\n修正", "封筒\n未開封")
+    call("workspace", "undo")
+    assert captions(copy) == ("手入力\n修正", "裏の注記")
     call("card", "delete", key=copy)
     call("templates", "save", key=other, name="Temp")
     call("templates", "delete", name="Temp")
@@ -264,9 +335,20 @@ def test(server, root):
     assert any(b"acTL" in base64.b64decode(s[:120]) for s in encoded)
     call("design", "apply", key=key, patch=dict(motion=dict(effect=0)))
     labels = [dict(text="資料室", x=20.5, y=26, pointSize=36, finish=dict(width=1.25)),
-              dict(text="調査済み", x=70, y=75, angle=-8, runs=[dict(start=1, length=1, color="FF0044", size=42)])]
+              dict(text="調査済み", x=70, y=75, angle=-8,
+                   runs=[dict(start=1, length=1, color="FF0044", size=42, bold=False, underline=False, strikethrough=True)])]
     obj = call("design", "create", target="object", name="資料室", theme=1, patch=dict(labels=labels))["piece"]
     oid = obj["id"]
+    ops = [dict(action="add", fields=dict(text="移動", x=11, y=22), preset=1),
+           dict(action="duplicate", index=2), dict(action="move", index=3, dx=-2, dy=3),
+           dict(action="update",index=3,fields=dict(angle=16), copyFinish="title"), dict(action="delete",index=2)]
+    call("design","apply",objectId=oid,labelEdits=ops,textEdits=[dict(target="label",index=2,underline=True)])
+    label = call("design","read",objectId=oid)["design"]["labels"][2]
+    assert label["typeface"] == chosen["family"] and label["angle"] == 16
+    assert (label["x"], label["y"]) == (13,34) and label["runs"][0]["underline"]
+    call("design","apply",objectId=oid,labelEdits=[dict(action="delete",index=55)],fail=True)
+    call("workspace","undo")
+    assert len(call("design","read",objectId=oid)["design"]["labels"]) == 2
     assert obj["kind"] == "picture" and obj["objectName"] == "資料室"
     data = call("design", "preview", objectId=oid, image=True)["design"]["labels"]
     assert data[0]["x"] == 20.5 and data[0]["finish"]["width"] == 1.25 and data[1]["runs"] == labels[1]["runs"]
@@ -323,6 +405,7 @@ def test(server, root):
     assert call("events", "pages", map=1)["pages"][0]["count"] == 1
     assert call("events", "import", map=1, event=2, page=1)["items"] == 1
     assert call("assets", "frames", key="seq01")["total"] == 2
+    assert call("assets","sequence_preview",key="seq01",tick=2,sequence=dict(defaultWait=2),image=True)["index"] == 1
     call("piece", "update", id=1, fields=dict(opacity=10), fail=True)
     call("piece", "update", id=1, force=True, fields=dict(sequence=dict(defaultWait=3, customWaits="4,3", maxFrames=2)))
     assert call("assets", "sequence_preview", id=1, tick=3, image=True)["index"] == 0
@@ -336,6 +419,13 @@ def test(server, root):
     call("piece", "add", fields=dict(kind="token", image="seq01", args=dict(usedImage="seq02", movable=True)))
     assert call("view", "settings", tab="images", imageKind="token")["imageKind"] == "token"
     mzcard = call("design", "create", patch=design, backName="裏面")["cards"][0]
+    assert call("state")["showMurderSettings"]
+    call("view","settings",showMurderSettings=False,fail=True)
+    raw = call("card","create",name="元画像",back="seq02",args=dict(frontImage="seq01"))["card"]
+    partial = call("design","preview",keys=[mzcard["key"],raw["key"]],skipUneditable=True,image=True)
+    assert len(partial["faces"]) == 1 and partial["skipped"] == [dict(key=raw["key"],side="front")]
+    call("card","delete",key=raw["key"])
+    assert captions(mzcard["key"]) == ("【青い鍵】\n" + design["body"], "")
     previous = mzcard["front"]
     call("templates", "save", key=mzcard["key"], name="初稿")
     mzcard = call("design", "apply", key=mzcard["key"], patch=dict(title="改訂"))["cards"][0]
@@ -372,6 +462,8 @@ def test(server, root):
     game = call("export", format="mzmurder")
     assert game["dirty"] and Path(game["path"]) == mz / "data/CardPictures" / (Path(path).stem + ".json")
     assert len(json.loads(Path(game["path"]).read_bytes())["cards"]) == 1
+    exported = json.loads(Path(game["path"]).read_bytes())["cards"][0]["args"]
+    assert exported["frontCaption"] == "【改訂】\n" + design["body"] and exported["backCaption"] == ""
     call("card", "delete", key=unused["key"])
     expected = {first.parent / (mzcard[side] + ".png") for side in ("front", "back")}
     assert set(runtime.glob("*.png")) == expected and "Designer" not in Path(game["path"]).read_text(encoding="utf8")
@@ -420,11 +512,11 @@ def test(server, root):
     assert expected <= actions, expected - actions
     assert all(("export", f) in actions for f in ("folder","png","webp","html","mzmurder"))
     assert seen == {t["name"] for t in tools}
-    print("PASS", len(tools), "tools,", seq, "requests")
+    print("PASS", len(tools), "tools,", len(expected), "actions, 5 export formats,", seq, "requests")
 
 
 if __name__ == "__main__":
-    exe = Path(sys.argv[1]) if len(sys.argv)>1 else Path(__file__).resolve().parents[1] / "MurderBoardMcp.exe"
+    exe = Path(sys.argv[1]) if len(sys.argv)>1 else Path(__file__).resolve().parents[1] / "CardBoardDesignerMcp.exe"
     with TemporaryDirectory() as temp, subprocess.Popen([str(exe)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                                          creationflags=subprocess.CREATE_NO_WINDOW) as proc:
         try:

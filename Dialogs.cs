@@ -247,6 +247,7 @@ sealed class CardDialog : Window {
     readonly Button front, back;
     readonly TextBlock warning=Text("",12,Accent);
     readonly TextBox name,scale,backName;
+    readonly Dictionary<string,TextBox> captions=new();
     readonly CheckBox separate;
     string printedFront,printedBack;
     string BackName=>separate.IsChecked==true?backName.Text.Trim():"";
@@ -279,6 +280,8 @@ sealed class CardDialog : Window {
         front=Btn("",()=>PickFace(true));back=Btn("",()=>PickFace(false));
         var swap=Btn("表裏を入れ替える",()=>{
             (card.back,card.args["frontImage"])=(card.args["frontImage"],card.back);
+            if(project.MurderSettings)
+                (captions["frontCaption"].Text,captions["backCaption"].Text)=(captions["backCaption"].Text,captions["frontCaption"].Text);
             (printedFront,printedBack)=(printedBack,printedFront);
             if(separate.IsChecked==true && !template)(name.Text,backName.Text)=(backName.Text,name.Text);
             Faces();
@@ -292,9 +295,9 @@ sealed class CardDialog : Window {
         } else side.Children.Add(Btn("テンプレートとして保存",SaveTemplate));
         side.Width=250;
         var fields=Col(Cells(2,Field(template?"テンプレート名":"カード名（表面・共通）",name),Field("新規配置の倍率（%）",scale)),
-            separate,backField,
-            Input("frontCaption","表面のキャプション",3),Input("backCaption","裏面のキャプション",2));
-        if(!project.Standalone)Fill(fields,
+            separate,backField);
+        if(project.MurderSettings)fields.Children.Add(MurderSection("カード設定",Col(
+            Input("frontCaption","表面のキャプション",3),Input("backCaption","裏面のキャプション",2),
             Cells(2,Select("initialVisibility","初期表示",new[]{"visible","hidden"},new[]{"表示","非表示"}),
                 Select("removePermission","ゲーム中の削除",new[]{"none","front","back","both"},new[]{"削除不可","表向きの時","裏向きの時","常に可"})),
             Cells(2,Flag("positionFixed","座標を固定"),Flag("rotationLocked","回転不可"),
@@ -305,9 +308,10 @@ sealed class CardDialog : Window {
             Cells(2,Numeric("privateViewSwitch","自分だけ見る SW"),Numeric("publicViewSwitch","全体公開 SW"),
                 Numeric("frontViewSwitch","表面を見た SW"),Numeric("specialActionSwitch","特殊操作 SW"),
                 Numeric("specialActionVariable","特殊操作のPC番号 変数")),
-            Text("効果音",15,Accent,true),Sound("seToFront","表にする SE"),Sound("seToBack","裏にする SE"));
+            Text("効果音",15,Accent,true),Sound("seToFront","表にする SE"),Sound("seToBack","裏にする SE")),
+            project.CardSettingsExpanded,on=>project.CardSettingsExpanded=on));
         if(project.Standalone) {
-            fields.Children.Add(Note("表面だけでも登録できます。画像をクリックして選ぶか、左のデザインボタンから書式を編集します。キャプションは印刷する本文とは別に保存します。"));
+            fields.Children.Add(Note("表面だけでも登録できます。画像をクリックして選ぶか、左のデザインボタンから書式を編集します。"));
             if(!template)fields.Children.Add(Btn("裏面を解除",()=>{card.back="";Faces();}));
         }
         var cancel=Btn("キャンセル",Close);cancel.IsCancel=true;
@@ -330,13 +334,18 @@ sealed class CardDialog : Window {
         var dlg=new DesignDialog(this,project,isFront,isFront?card.args["frontImage"]:card.back,
             isFront?(template?"":name.Text):BackName,isFront && !project.Standalone && string.IsNullOrEmpty(card.back)){BackName=BackName};
         if(dlg.ShowDialog()!=true)return;
+        ApplyDesign(isFront,dlg);
+    }
+    void ApplyDesign(bool isFront,DesignDialog dlg) {
+        foreach(var c in captions)card.args[c.Key]=LetterRun.Lines(c.Value.Text);
+        dlg.ApplyTo(card);
+        foreach(var c in captions)if(LetterRun.Lines(c.Value.Text)!=card.args[c.Key])c.Value.Text=card.args[c.Key];
         if(isFront) {
-            card.args["frontImage"]=dlg.Key;
             printedFront=dlg.CardName;
             if(!template && (dlg.NameEdited || string.IsNullOrWhiteSpace(name.Text)))name.Text=dlg.CardName;
-            if(dlg.BackKey!=null){card.back=dlg.BackKey;printedBack=BackName==""?dlg.CardName:BackName;}
+            if(dlg.BackKey!=null)printedBack=BackName==""?dlg.CardName:BackName;
         } else {
-            card.back=dlg.Key;printedBack=separate.IsChecked==true?dlg.CardName:name.Text;
+            printedBack=separate.IsChecked==true?dlg.CardName:name.Text;
             if(separate.IsChecked==true && dlg.NameEdited)backName.Text=dlg.CardName;
         }
         Faces();
@@ -367,6 +376,7 @@ sealed class CardDialog : Window {
     }
     UIElement Input(string key,string label,int lines=1) {
         var b=Box(card.args[key]);
+        if(key is "frontCaption" or "backCaption")captions[key]=b;
         if(lines>1) {
             b.AcceptsReturn=true;b.TextWrapping=TextWrapping.Wrap;
             b.Height=lines*23+12;b.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
@@ -394,7 +404,7 @@ sealed class CardDialog : Window {
         sounds.IsEditable=true;sounds.Text=se["name"];
         var vol=Box(se["volume"]);var pitch=Box(se["pitch"]);var pan=Box(se["pan"]);
         apply.Add(()=>{
-            if(!project.Sounds.Contains(sounds.Text))throw new ArgumentException("SEが見つかりません　"+sounds.Text);
+            if(!project.Standalone && !project.Sounds.Contains(sounds.Text))throw new ArgumentException("SEが見つかりません　"+sounds.Text);
             se["name"]=sounds.Text;se["volume"]=Number(vol,0,100).ToString();
             se["pitch"]=Number(pitch,50,150).ToString();se["pan"]=Number(pan,-100,100).ToString();
             card.args[key]=Json.Write(se);
@@ -436,8 +446,8 @@ sealed class CardDialog : Window {
         // Keep deliberately blank backs and unrelated printed titles intact.
         if(!template) {
             var store=new DesignStore(project);
-            card.args["frontImage"]=store.RenameFace(card.args["frontImage"],printedFront,card.name);
-            card.back=store.RenameFace(card.back,printedBack,card.FaceName(false));
+            store.RenameFace(card,true,printedFront,card.name,project.MurderSettings);
+            store.RenameFace(card,false,printedBack,card.FaceName(false),project.MurderSettings);
         }
         if(copy) {
             card.key=Guid.NewGuid().ToString("N");

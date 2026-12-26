@@ -19,6 +19,11 @@ sealed class FreeLabel {
     public int pointSize=32,align=1,angle,lineSpacing=135;
     public LetterRun[] runs=Array.Empty<LetterRun>();
     public TextFinish finish=new();
+    public FreeLabel Duplicate() {
+        var copy=Json.Copy(this);
+        copy.x+=copy.x>90?-4:4;copy.y+=copy.y>85?-9:9;
+        return copy;
+    }
 }
 
 sealed partial class CardArt {
@@ -46,11 +51,11 @@ sealed partial class CardArt {
             TextAlignment=item.align switch {0=>TextAlignment.Left,2=>TextAlignment.Right,_=>TextAlignment.Center}};
         int largest=runs.Select(r=>r.size).DefaultIfEmpty().Max();
         line.LineHeight=Math.Max(item.pointSize,largest)*item.lineSpacing/100d;
-        foreach(var r in runs)if(r.size>0)line.SetFontSize(r.size,r.start,r.length);
+        foreach(var r in runs)r.Apply(line,1,weight);
         if(line.Height>h+.1 || line.Width>w+.1)throw new ArgumentException("自由配置の文字が大きすぎます。改行やサイズを調整してください。");
         double start=item.align switch {0=>-line.Width/2,2=>line.Width/2-w,_=>-w/2};
         Turn(item.angle);
-        DrawLetter(line,new Point(start,-line.Height/2),fx,ink,runs);
+        DrawLetter(line,new Point(start,-line.Height/2),fx,ink,runs,weight);
         Pop();
     }
 }
@@ -68,7 +73,7 @@ sealed class FreeTextPanel {
         Background=Brushes.Transparent,IsHitTestVisible=false,CornerRadius=new CornerRadius(2)};
     readonly ComboBox list=new(){MaxDropDownHeight=250};
     readonly RichCardText editor=new(false){Height=95};
-    readonly CardFontBox font=new();
+    readonly CardFontBox font=new(CardFontBox.FieldKind.Free);
     readonly ComboBox align=Choices(new[]{"左揃え","中央揃え","右揃え"},1);
     readonly Slider size=new(),angle=new(),spacing=new();
     readonly TextBox x=Box(),y=Box();
@@ -265,8 +270,8 @@ sealed class FreeTextPanel {
     void Add(double px,double py,bool duplicate) {
         if(design==null)return;
         Save();
-        var label=duplicate?Json.Copy(labels[current]):new FreeLabel{text="テキスト",x=px,y=py,typeface=design.titleFont};
-        if(duplicate){label.x+=label.x>90?-4:4;label.y+=label.y>85?-9:9;}
+        var label=duplicate?labels[current].Duplicate():new FreeLabel{text="テキスト",x=px,y=py,
+            typeface=CardFontBox.Initial(CardFontBox.FieldKind.Free,design.titleFont)};
         labels.Add(label);
         list.Items.Add(new ComboBoxItem{Content=Caption(labels.Count-1,label)});
         section.IsExpanded=true;Select(labels.Count-1,false);Refresh(design);

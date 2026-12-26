@@ -41,6 +41,8 @@ sealed partial class Editor:Window {
     readonly List<string> undo=new(),redo=new();
     readonly TextBox file=Box("board01",129), search=Box(), step=Box(16,53);
     readonly Button importEvent;
+    readonly CheckBox showMurder;
+    readonly Expander pictureRange;
     readonly TextBox idStart=Box(1,55),idEnd=Box(null,55);
     readonly TextBlock freeCount=Text("",12,Accent,true),idLimit=Text("",12,Dim);
     readonly TextBlock state=Text("",12,Brushes.White), info=Text("",12,Mint), coords=Text("",12,Brushes.White),
@@ -129,9 +131,11 @@ sealed partial class Editor:Window {
                 e.Handled=true;stage.Focus();
             };
         }
-        var range=Col(Docked(freeCount,left:Text("ピクチャ番号の範囲",14,Ink,true),right:renumber),
+        var range=Col(Docked(freeCount,right:renumber),
             Row(Text("開始",12,Dim),idStart,Text("終了",12,Dim),idEnd,idLimit));
-        var right=Frame(Docked(properties,Col(range,Row(Text("配置一覧",15,Ink,true),count,copy,remove),layerList)),Paper);
+        pictureRange=MurderSection("ピクチャ番号の範囲",range);
+        showMurder=Check("MZMurder用の設定を表示",false,on=>{SetMurderSettings(on);Refresh();});
+        var right=Frame(Docked(properties,Col(showMurder,pictureRange,Row(Text("配置一覧",15,Ink,true),count,copy,remove),layerList)),Paper);
         right.Width=282;
         right.SizeChanged+=(_,__)=>layerList.Height=Math.Max(90,right.ActualHeight*.32-36);
         back=Btn("↶",()=>Travel(undo,redo));next=Btn("↷",()=>Travel(redo,undo));
@@ -188,10 +192,12 @@ sealed partial class Editor:Window {
         PreviewKeyDown+=Keys;
         Closing+=(_,e)=>e.Cancel=!Discard();
     }
-    void Help()=>MessageBox.Show(this,
+    void Help()=>MessageBox.Show(this,HelpText,AppTitle+"の使い方");
+    const string HelpText=
         "① 「MZMurderのプロジェクトを開く」で game.rmmzproject を選択します。\n"+
         "「制作フォルダを開く」では任意のフォルダ直下に .cardwork を保存できます。素材と Designer を含めフォルダごと保管してください。「エクスポート」からPNG・WebP・HTMLを出力できます。\n"+
-        "② 右上でピクチャ番号の開始・終了を指定します。既存の番号は「振り直す」を押すまで変わりません。\n"+
+        "② 通常の制作フォルダでは右上の「MZMurder用の設定を表示」でゲーム用の項目を切り替えられます。\n"+
+        "「MZMurder用　ピクチャ番号の範囲」で開始・終了を指定します。既存の番号は「振り直す」を押すまで変わりません。\n"+
         "「背景を指定」で先に背景を選び、「カードを作る」で表面・裏面と各種設定を登録します。\n"+
         "カード一覧の「複製」で独立したカードを追加できます。「テンプレートとして保存」で現在の設定を登録し、「テンプレート」タブの「使う」から新しいカードを作れます。\n"+
         "③ カードや画像をドラッグして配置します。四隅で縦横比を保って拡大縮小、左右の辺で幅、上下の辺で高さを変更できます。Shift＋クリックで複数選択、矢印で微調整できます。\n"+
@@ -203,8 +209,7 @@ sealed partial class Editor:Window {
         "MZMurderでは Designer/セット名.cardwork に保存します。「エクスポート」→「MZMurderへエクスポート」で data/CardPictures/セット名.json と配置画像を出力します。\n"+
         "同梱の CardPicture.js をプロジェクトの js/plugins に導入して有効にし、プロジェクトを開き直してください。\n"+
         "プラグインコマンド「盤面セットの読込」にセット名を指定します。同番号の上書きは初期値 ON です。\n"+
-        "オンラインではルーム接続後に全員が背景・画像・連番・フローティングを読み込み、GM だけがカード・トークンを読み込みます。",
-        AppTitle+"の使い方");
+        "オンラインではルーム接続後に全員が背景・画像・連番・フローティングを読み込み、GM だけがカード・トークンを読み込みます。";
     void ChooseFolder() {
         var folder=BoardExport.Folder(this,"制作フォルダを選択");
         if(folder!=null)OpenPath(folder,true);
@@ -251,13 +256,34 @@ sealed partial class Editor:Window {
         if(project?.Standalone!=standalone || !string.Equals(project?.Root,nextProject.Root,StringComparison.OrdinalIgnoreCase)) {
             copiedPieces=null;copiedCards=null;
         }
-        project=nextProject;
+        SetProject(nextProject);
         Title=AppTitle+"　｜　"+project.Root;
-        importEvent.Visibility=standalone?Visibility.Collapsed:Visibility.Visible;
         home.Visibility=Visibility.Collapsed;
         workspace.Visibility=tools.Visibility=Visibility.Visible;
         Reset(value,json || work?Path.GetFileNameWithoutExtension(path):standalone?"cards01":"board01",work?raw:null,json);
         folders.Populate(project);
+    }
+    void SetMurderSettings(bool on) {
+        if(!project.Standalone) {
+            if(!on)throw new InvalidOperationException("MZプロジェクトではMZMurder用の設定は常に有効です。");
+            return;
+        }
+        if(!on && !ApplyRange())ShowRange();
+        project.ShowMurderSettings=on;
+        showMurder.IsChecked=on;
+        pictureRange.Visibility=on?Visibility.Visible:Visibility.Collapsed;
+        if(on)pictureRange.IsExpanded=true;
+        else imageKind.SelectedIndex=0;
+    }
+    void SetProject(Project nextProject) {
+        if(project?.Standalone==true && nextProject.Standalone && string.Equals(project.Root,nextProject.Root,StringComparison.OrdinalIgnoreCase))
+            nextProject.ShowMurderSettings=project.ShowMurderSettings;
+        project=nextProject;
+        importEvent.Visibility=project.Standalone?Visibility.Collapsed:Visibility.Visible;
+        showMurder.Visibility=project.Standalone?Visibility.Visible:Visibility.Collapsed;
+        showMurder.IsChecked=project.ShowMurderSettings;
+        pictureRange.Visibility=project.MurderSettings?Visibility.Visible:Visibility.Collapsed;
+        pictureRange.IsExpanded=true;
     }
     void TakeEvent() {
         if(!Discard())return;
@@ -344,9 +370,10 @@ sealed partial class Editor:Window {
         templates.Background=tab==LibraryTab.Templates?Tint:Brushes.White;
         batchDesign.Visibility=showCards && board.cards.Count>0?Visibility.Visible:Visibility.Collapsed;
         create.Content=showImages?"＋　オブジェクトを作る":showCards?"＋　カードを作る":"＋　テンプレートを作る";
-        placementType.Visibility=folders.Visibility=showImages?Visibility.Visible:Visibility.Collapsed;
+        folders.Visibility=showImages?Visibility.Visible:Visibility.Collapsed;
+        placementType.Visibility=showImages && project.MurderSettings?Visibility.Visible:Visibility.Collapsed;
         libraryHint.Text=tab==LibraryTab.Templates?"「使う」で設定を引き継いだ新しいカードを作成します。":"盤面へドラッグ ／ ＋で中央に配置";
-        if(showImages && imageKind.SelectedIndex>0)libraryHint.Text=imageKind.SelectedIndex==2?
+        if(project.MurderSettings && showImages && imageKind.SelectedIndex>0)libraryHint.Text=imageKind.SelectedIndex==2?
             "使用前の画像をドラッグし、右の「トークンの設定」で使用後の画像や所有PCを選べます。":
             "ドラッグして配置すると、ゲーム中に動かせます。右側でキャプションを設定できます。";
         bool Match(string s)=>s.IndexOf(search.Text,StringComparison.OrdinalIgnoreCase)>=0;
@@ -410,7 +437,7 @@ sealed partial class Editor:Window {
         Change(()=>{
             if(item==null) {
                 item=new Piece{id=id,x=Snap(project.Width*.5),y=Snap(project.Height*.5),image=dialog.Key};
-                item.SetKind(ImageKinds[imageKind.SelectedIndex]);
+                item.SetKind(project.MurderSettings?ImageKinds[imageKind.SelectedIndex]:"picture");
                 board.items.Add(item);
             } else {
                 if(item.kind=="token" && item.args["usedImage"]==item.image)item.args["usedImage"]=dialog.Key;
@@ -499,7 +526,7 @@ sealed partial class Editor:Window {
         if(key[0]=='c') {
             var card=board.cards.First(c=>c.key==name);
             p.kind="card";p.card=name;p.scaleX=p.scaleY=card.scale;
-        } else {if(!project.Images.ContainsKey(name))return;p.image=name;p.SetKind(ImageKinds[imageKind.SelectedIndex]);}
+        } else {if(!project.Images.ContainsKey(name))return;p.image=name;p.SetKind(project.MurderSettings?ImageKinds[imageKind.SelectedIndex]:"picture");}
         Change(()=>{board.items.Add(p);Only(p);});
         stage.Focus();
     }
@@ -644,7 +671,7 @@ sealed partial class Editor:Window {
         foreach(var p in selection) {
             var r=Screen(p);
             Put(new Rectangle{Stroke=Mint,StrokeThickness=2},r);
-            if(r.Width>32 && r.Height>24) Put(Frame(Text("#"+p.id,11,Navy,true),Mint,0),new Rect(r.Left,r.Top,Math.Min(43,r.Width),21));
+            if(project.MurderSettings && r.Width>32 && r.Height>24) Put(Frame(Text("#"+p.id,11,Navy,true),Mint,0),new Rect(r.Left,r.Top,Math.Min(43,r.Width),21));
             if(!p.locked && selection.Count==1) {
                 double d=GripSize(r);
                 for(int x=-1;x<=1;x++) for(int y=-1;y<=1;y++) {
@@ -813,7 +840,7 @@ sealed partial class Editor:Window {
         var height=Box(Math.Round(first.Height,4));
         double W()=>Number(width,.0001,9999999,false);
         double H()=>Number(height,.0001,9999999,false);
-        var reference=Text($"基準  #{basis.id}　{board.Name(basis,front.IsChecked==true)}",13,Accent,true);
+        var reference=Text((project.MurderSettings?$"基準  #{basis.id}　":"基準　")+board.Name(basis,front.IsChecked==true),13,Accent,true);
         reference.ToolTip=board.Name(basis,front.IsChecked==true);
         var sizing=Col(Cells(2,Field("幅（px）",width),Field("高さ（px）",height)),
             Btn("サイズを揃える",()=>MatchSize(W(),H()),true),
@@ -829,7 +856,7 @@ sealed partial class Editor:Window {
 
     void UpdateLayers() {
         UpdateRange();
-        count.Text=$"{board.items.Count}/{project.Max}";
+        count.Text=project.MurderSettings?$"{board.items.Count}/{project.Max}":$"{board.items.Count} 件";
         snapSelected.IsEnabled=selection.Any(p=>!p.locked);
         copy.IsEnabled=selection.Count>0 && selection.All(p=>p.kind!="background");
         remove.IsEnabled=selection.Count>0;
@@ -842,8 +869,12 @@ sealed partial class Editor:Window {
             var id=Text("#"+p.id,12,board.InRange(p.id)?Accent:Brushes.DarkOrange,true);id.Width=33;
             var kind=Text((p.sequence!=null?(p.locked?"連番固定":"連番"):p.locked?"固定":board.Definition(p)?.args["initialVisibility"]=="hidden"?"非表示":p.Kind()),12,Dim);
             kind.Width=p.kind=="floating"?85:49;
-            row.Content=Row(id,Preview(project,board.Image(p,front.IsChecked==true),26,23),title,kind);
-            row.ToolTip=board.InRange(p.id)?label:label+"（指定した番号の範囲外）";
+            if(!project.MurderSettings) {
+                title.Width=146;kind.Width=49;
+                kind.Text=p.locked?"固定":p.kind=="card"?"カード":p.kind=="background"?"背景":"画像";
+            }
+            row.Content=Row(project.MurderSettings?id:null,Preview(project,board.Image(p,front.IsChecked==true),26,23),title,kind);
+            row.ToolTip=!project.MurderSettings || board.InRange(p.id)?label:label+"（指定した番号の範囲外）";
             if(selection.Contains(p))row.Background=Tint;
             layers.Children.Add(row);
             if(p==selection.LastOrDefault())row.Loaded+=(_,__)=>row.BringIntoView();
@@ -853,7 +884,7 @@ sealed partial class Editor:Window {
         UpdateLayers();
         inspector.Children.Clear();
         if(selection.Count==0) {
-            inspector.Children.Add(Note("背景は先に指定すると開始番号に配置されます。オレンジの番号は範囲外です。Shift＋クリックで複数選択できます。"));
+            inspector.Children.Add(Note((project.MurderSettings?"背景は先に指定すると開始番号に配置されます。オレンジの番号は範囲外です。":"")+"Shift＋クリックで複数選択できます。"));
             return;
         }
         if(selection.Count>1) {
@@ -919,17 +950,16 @@ sealed partial class Editor:Window {
                 var card=board.Definition(item);
                 var dlg=new DesignDialog(this,project,true,card.args["frontImage"],card.name,false){BackName=card.backName};
                 if(dlg.ShowDialog()!=true)return;
-                var nextBack=dlg.BackKey??(dlg.NameEdited && string.IsNullOrEmpty(card.backName)?
-                    new DesignStore(project).RenameFace(card.back,card.name,dlg.CardName):card.back);
                 Change(()=>{
-                    card.args["frontImage"]=dlg.Key;
+                    if(dlg.BackKey==null && dlg.NameEdited && string.IsNullOrEmpty(card.backName))
+                        new DesignStore(project).RenameFace(card,false,card.name,dlg.CardName,project.MurderSettings);
+                    dlg.ApplyTo(card);
                     if(dlg.NameEdited)card.name=dlg.CardName;
-                    card.back=nextBack;
                 });
             },true),edit);
         }
-        if(item.sequence!=null)imageOptions=Btn($"連番アニメを編集　{item.sequence.maxFrames} 枚",EditSequence,true);
-        else if(item.kind is "picture" or "background" or "floating") {
+        if(item.sequence!=null)imageOptions=project.MurderSettings?Btn($"連番アニメを編集　{item.sequence.maxFrames} 枚",EditSequence,true):null;
+        else if(project.MurderSettings && item.kind is "picture" or "background" or "floating") {
             var animate=Btn("連番アニメを設定",EditSequence);
             edit.FontSize=animate.FontSize=13;
             edit.Padding=animate.Padding=new Thickness(2,5,2,5);
@@ -937,14 +967,15 @@ sealed partial class Editor:Window {
         }
         if(item.kind is "picture" or "floating" or "token" && item.sequence==null)
             imageOptions=Col(Btn("文字・デザインを編集",()=>DesignObject(item),true),imageOptions);
-        Fill(inspector,labelText,imageOptions,Cells(2,
-            Numeric("ピクチャ番号",item.id,1,project.Max,n=>item.id=(int)n),Field("原点",origin),
+        var pivot=Field("原点",origin);
+        Fill(inspector,labelText,imageOptions,project.MurderSettings?
+            Cells(2,Numeric("ピクチャ番号",item.id,1,project.Max,n=>item.id=(int)n),pivot):pivot,Cells(2,
             Numeric("X",item.x,-99999,99999,n=>item.x=n),Numeric("Y",item.y,-99999,99999,n=>item.y=n),
             Numeric("幅（%）",item.scaleX,.0001,10000,n=>item.scaleX=n,false),
             Numeric("高さ（%）",item.scaleY,.0001,10000,n=>item.scaleY=n,false),
             Numeric("不透明度",item.opacity,0,255,n=>item.opacity=(int)n),Field("合成",blend)),
             Check("編集時に位置を固定",item.locked,v=>Change(()=>item.locked=v)));
-        if(Array.IndexOf(ImageKinds,item.kind)>=0) {
+        if(project.MurderSettings && Array.IndexOf(ImageKinds,item.kind)>=0) {
             var kind=Choices(item.sequence==null?ImageLabels:ImageLabels.Take(2),Array.IndexOf(ImageKinds,item.kind));
             kind.SelectionChanged+=(_,__)=>{
                 if(kind.SelectedIndex>=0 && inspector.IsAncestorOf(kind))Change(()=>item.SetKind(ImageKinds[kind.SelectedIndex]));
