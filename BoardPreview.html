@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>盤面配置資料</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101c29;color:#eaf4fc;font:14px/1.5 "Yu Gothic UI",Meiryo,sans-serif;font-variant-numeric:tabular-nums}
+header,.row,.tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{padding:15px 2.4vw;border-bottom:1px solid #34465a}header strong{font-size:20px}header span{font-size:12px;color:#76dac8;letter-spacing:.1em}
+main{display:grid;grid-template-columns:minmax(0,1fr) 338px;min-height:calc(100vh - 64px)}article{padding:22px 2.4vw;min-width:0}aside{background:#f4f7fa;color:#24384b;padding:18px;min-width:0}
+h2{font-size:16px;margin:0 0 10px}p{margin:6px 0 14px}small{color:#5c7286}button,input,select,textarea{font:inherit;color:inherit;border:1px solid #bdccda;background:white;border-radius:6px;padding:6px 9px}button,select{cursor:pointer}button:hover{border-color:#05a393}button.primary{color:white;background:#09796f;border:1px solid #09796f}button:disabled{opacity:.55}input[type=number]{width:88px}input[type=checkbox]{accent-color:#16aa96}label{display:inline-flex;align-items:center;gap:4px}select{font-size:13px}hr{border:0;border-top:1px solid #d2dfe8;margin:16px 0}
+#stage{position:relative;overflow:hidden;isolation:isolate;background:#26384b;box-shadow:0 0 0 1px #516376;margin:18px auto 12px;max-width:100%}
+#stage img{position:absolute;cursor:pointer}#stage img:hover{outline:2px solid white;outline-offset:-2px}#stage i{pointer-events:none;position:absolute;background:#102030df;color:white;font:600 11px system-ui;padding:1px 5px;border-radius:4px;transform:translate(-50%,-50%)}
+#stage.grid:after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(to right,#ffffff27 1px,transparent 1px),linear-gradient(#ffffff27 1px,transparent 1px);background-size:5% 5%}
+#pick{position:absolute;pointer-events:none;box-shadow:inset 0 0 0 2px #52ffdd,0 0 0 1px #102536;z-index:1}
+#pick:before,#pick:after{content:"";background:#52ffdd;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:15px;height:2px}#pick:after{height:15px;width:2px}
+.tools{color:#adc4d7;font-size:13px}.space{flex:1}#pointer{color:#86edd9;min-height:24px}
+#list{max-height:31vh;overflow:auto}#list button{width:100%;display:flex;gap:10px;font-size:13px;border:0;background:none;text-align:left;padding:8px;align-items:center}
+#list button:hover,#list button.active{background:#cfefe9;color:#07655b}#list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}#list b{min-width:38px}#list small{font-size:11px}
+#detail{overflow-wrap:anywhere}dl{display:grid;grid-template-columns:1fr auto;gap:6px;margin:10px 0}dt{color:#50667a}dd{margin:0;text-align:right;font-weight:600}dd.output{color:#007569;font-size:17px}
+#status{font-size:12px;color:#0f6c64}textarea{width:100%}#filter{width:100%;margin-bottom:6px}
+@media(max-width:840px){main{display:block}#list{max-height:250px}article{padding:15px}}
+</style>
+<header><span>盤面配置資料</span><strong id="title"></strong><div class="space"></div><div id="summary"></div></header>
+<main><article>
+<div class="tools"><label><input type="checkbox" id="ids" checked>番号</label><label><input type="checkbox" id="grid">補助線</label><div class="space"></div><span>画像を選ぶと座標とサイズを表示</span></div>
+<div id="stage"></div><div id="pointer"></div>
+<div class="tools">右と下がプラス方向です。移植先で使う盤面の幅・高さを入力すると、縦横それぞれの比率で換算します。</div>
+</article><aside>
+<h2>移植先の座標</h2>
+<div class="row" style="gap:6px"><label>幅<input id="w" type="number" min=".001" step="any"></label><label>高さ<input id="h" type="number" min=".001" step="any"></label><button id="reset">リセット</button></div>
+<div class="row" style="margin:10px 0"><select aria-label="盤面の原点" id="origin"><option>原点は左上</option><option>原点は中央</option></select><select aria-label="画像の基準" id="anchor"><option>画像の中心</option><option>画像の左上</option></select></div>
+<div id="detail"></div>
+<div class="row"><button id="one" class="primary">選択行をコピー</button><button id="all">全件をコピー</button><button id="flip" hidden>反転</button></div>
+<div id="status" role="status"></div><textarea id="fallback" hidden readonly></textarea><hr>
+<h2>配置一覧</h2><input id="filter" placeholder="番号・種類・名前を検索" aria-label="配置一覧を検索"><div id="list"></div>
+</aside></main>
+<script>
+'use strict'
+const data=/*BOARD_DATA*/, $=id=>document.getElementById(id), stage=$('stage'), rows=data.layers
+const fmt=n=>Math.round(n*1000)/1000, pct=(x,max)=>x/max*100+'%'
+document.title=$('title').textContent=data.name
+$('summary').textContent=data.width+' × '+data.height+' px　／　'+rows.length+' 件'
+stage.style.aspectRatio=data.width+'/'+data.height
+stage.style.width='min(100%, '+(76*data.width/data.height)+'vh)'
+let active=rows.length-1
+function original(){
+ $('w').value=data.width
+ $('h').value=data.height
+}
+original()
+function target(x,y){
+ const w=Number($('w').value)>0?Number($('w').value):data.width
+ const h=Number($('h').value)>0?Number($('h').value):data.height
+ const o=$('origin').selectedIndex/2
+ return [(x/data.width-o)*w,(y/data.height-o)*h]
+}
+function measure(p){
+ const f=p.reverse?p.alt:p.face
+ const l=p.x-f.w*p.origin/2,t=p.y-f.h*p.origin/2
+ const cx=l+f.w/2,cy=t+f.h/2
+ const [x,y]=$('anchor').selectedIndex?target(l,t):target(cx,cy)
+ const [zeroX,zeroY]=target(0,0), [endX,endY]=target(f.w,f.h)
+ return {l,t,cx,cy,f,x:fmt(x),y:fmt(y),w:fmt(endX-zeroX),h:fmt(endY-zeroY)}
+}
+function box(el,v){
+ el.style.left=pct(v.l,data.width)
+ el.style.top=pct(v.t,data.height)
+ el.style.width=pct(v.f.w,data.width)
+ el.style.height=pct(v.f.h,data.height)
+}
+const outline=document.createElement('div');outline.id='pick'
+function choose(i){
+ active=i
+ update()
+ rows[i].button.scrollIntoView({block:'nearest'})
+}
+function draw(){
+ stage.replaceChildren()
+ rows.forEach((p,i)=>{
+  const v=measure(p),img=document.createElement('img')
+  img.src=data.pictures[v.f.src];img.alt=p.name;img.draggable=false
+  img.style.opacity=p.opacity/255
+  img.style.mixBlendMode=['normal','plus-lighter','multiply','screen'][p.blendMode]
+  img.onclick=()=>choose(i)
+  box(img,v);stage.append(img)
+ })
+ if($('ids').checked)for(const p of rows){
+  const tag=document.createElement('i'),v=measure(p)
+  tag.textContent='#'+p.id
+  tag.style.left=pct(v.l+Math.min(20,v.f.w/2),data.width)
+  tag.style.top=pct(v.t+Math.min(12,v.f.h/2),data.height)
+  stage.append(tag)
+ }
+ stage.append(outline)
+ update()
+}
+function update(){
+ const p=rows[active],detail=$('detail')
+ detail.replaceChildren()
+ $('status').textContent='';$('fallback').hidden=true
+ $('one').disabled=$('all').disabled=outline.hidden=!p
+ $('flip').hidden=!p?.alt
+ if(!p){detail.textContent='配置されている画像はありません。';return}
+ rows.forEach((row,i)=>row.button.classList.toggle('active',i===active))
+ const v=measure(p)
+ box(outline,v)
+ const title=document.createElement('b')
+ title.textContent='#'+p.id+'　'+p.name
+ detail.append(title)
+ const source=data.pictures[v.f.src]
+ if(source.startsWith('images/')){
+  const file=document.createElement('div')
+  file.style.overflowWrap='anywhere';file.textContent=source;detail.append(file)
+ }
+ const dl=document.createElement('dl')
+ function line(k,a,b,cls=''){
+  const dt=document.createElement('dt'),dd=document.createElement('dd')
+  dt.textContent=k;dd.textContent=fmt(a)+'　/　'+fmt(b);dd.className=cls;dl.append(dt,dd)
+ }
+ line('換算 X / Y',v.x,v.y,'output')
+ line('換算 幅 / 高さ',v.w,v.h,'output')
+ line('元の左上 px',v.l,v.t)
+ line('元の中心 px',v.cx,v.cy)
+ line('元の幅 / 高さ px',v.f.w,v.f.h)
+ line('横 / 縦倍率 %',p.scaleX,p.scaleY)
+ detail.append(dl)
+}
+
+function safeCell(s){
+ s=String(s).replace(/[\t\r\n]/g,' ')
+ return /^\s*[=+@-]/.test(s)?"'"+s:s
+}
+async function copyTable(items){
+ const origin=$('origin').selectedIndex?'中央':'左上',anchor=$('anchor').selectedIndex?'左上':'中心'
+ const table=[['番号','種類','名前','盤面原点','画像基準','X','Y','幅','高さ','左上X(px)','左上Y(px)','中心X(px)','中心Y(px)','元幅(px)','元高さ(px)','横倍率(%)','縦倍率(%)']]
+ for(const p of items){
+  const v=measure(p)
+  table.push([p.id,p.kind,safeCell(p.name),origin,anchor,v.x,v.y,v.w,v.h,...[v.l,v.t,v.cx,v.cy,v.f.w,v.f.h,p.scaleX,p.scaleY].map(fmt)])
+ }
+ const text=table.map(r=>r.join('\t')).join('\r\n')
+ const area=$('fallback')
+ try{await navigator.clipboard.writeText(text)}
+ catch{
+  area.value=text;area.hidden=false;area.select()
+  if(!document.execCommand('copy')){$('status').textContent='Ctrl+C でコピーできます。';return}
+  area.hidden=true
+ }
+ $('status').textContent=items.length+' 件を表形式でコピーしました。'
+}
+rows.forEach((p,i)=>{
+ const b=p.button=document.createElement('button')
+ for(const [tag,text] of [['b','#'+p.id],['span',p.name],['small',p.kind]]){
+  const el=document.createElement(tag);el.textContent=text;b.append(el)
+ }
+ b.title=p.name;b.onclick=()=>choose(i);$('list').append(b)
+})
+$('filter').oninput=()=>rows.forEach(p=>p.button.style.display=('#'+p.id+p.name+p.kind).toLowerCase().includes($('filter').value.toLowerCase())?'':'none')
+$('flip').onclick=()=>{
+ const p=rows[active]
+ p.reverse=!p.reverse
+ const name=p.name
+ p.name=p.altName
+ p.altName=name
+ p.button.querySelector('span').textContent=p.button.title=p.name
+ $('filter').oninput()
+ draw()
+}
+$('ids').onchange=draw
+$('grid').onchange=e=>stage.classList.toggle('grid',e.target.checked)
+$('reset').onclick=()=>{original();$('origin').selectedIndex=$('anchor').selectedIndex=0;update()}
+for(const key of ['w','h','origin','anchor'])$(key).oninput=update
+$('one').onclick=()=>copyTable([rows[active]])
+$('all').onclick=()=>copyTable(rows)
+stage.onpointermove=e=>{
+ const b=stage.getBoundingClientRect()
+ const [x,y]=target((e.clientX-b.left)*data.width/b.width,(e.clientY-b.top)*data.height/b.height)
+ $('pointer').textContent='カーソル位置　X '+fmt(x)+'　 Y '+fmt(y)
+}
+stage.onpointerleave=()=>$('pointer').textContent=''
+draw()
+</script></html>
